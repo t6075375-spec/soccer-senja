@@ -245,7 +245,11 @@ export function createWorld(random, options = {}) {
     const d = Math.sqrt(dx * dx + dy * dy) || 1;
     ball.vx = (dx / d) * power;
     ball.vy = (dy / d) * power;
-    p.shootCooldown = 0.9;
+    // A longer recovery after a shot (was 0.9 s): the old value let the AI
+    // shoot at every opportunity, so autopilot matches ended with absurd
+    // stat lines like "Tembakan 44" — a shot every two seconds is not
+    // football, and the end screen read as a stat-padding bug.
+    p.shootCooldown = 1.5;
     // Two steps of collision grace: the ball is still overlapping the
     // shooter's body in the step the kick is taken, and without this the
     // collision pass would overwrite the shot's speed with a small nudge —
@@ -289,7 +293,10 @@ export function createWorld(random, options = {}) {
       const goalX = TEAMS[p.team].attack > 0 ? PITCH.x + PITCH.width : PITCH.x;
       const goalDist = Math.abs(ball.x - goalX);
       const inFront = Math.abs(ball.y - 360) < 240;
-      if (ballDist < 38 && p.shootCooldown <= 0 && goalDist < 1050 && inFront) return shoot(p, BALL.aiShootSpeed);
+      // The AI only shoots from a real shooting position now (was <1050 px,
+      // nearly the whole pitch): long-range pot-shots filled the stat line
+      // and rarely troubled the keeper.
+      if (ballDist < 38 && p.shootCooldown <= 0 && goalDist < 850 && inFront) return shoot(p, BALL.aiShootSpeed);
       // Dribble: nudge the ball upfield toward the opponent's goal, and back
       // toward the middle when it is pinned near a corner.
       if (ballDist < 40 && p.dribbleCooldown <= 0) {
