@@ -45,6 +45,21 @@ export function createRenderer(canvas) {
   }
 
   const fonts = new Map();
+  // Static light gradients, built once: the floodlight cones and the dusk
+  // glow never move, so rebuilding them every frame was pure allocation.
+  const FLOODLIGHTS = [[20, 92, 320, 300], [1260, 92, 960, 300], [20, 672, 320, 470], [1260, 672, 960, 470]];
+  const floodGrads = FLOODLIGHTS.map(([lx, ly, cx, cy]) => {
+    const g = context.createLinearGradient(lx, ly, cx, cy);
+    g.addColorStop(0, 'rgba(255,255,220,0.16)');
+    g.addColorStop(1, 'rgba(255,255,220,0)');
+    return g;
+  });
+  const duskGlow = (() => {
+    const g = context.createRadialGradient(20, 92, 4, 20, 92, 90);
+    g.addColorStop(0, 'rgba(255,154,61,0.55)');
+    g.addColorStop(1, 'rgba(255,154,61,0)');
+    return g;
+  })();
   function text(value, x, y, size, color, align, baseline) {
     if (!fonts.has(size)) fonts.set(size, `bold ${size}px ${FONT}`);
     context.font = fonts.get(size);
@@ -84,13 +99,13 @@ export function createRenderer(canvas) {
       }
     }
     // Floodlights, only at night: towers in the four stand corners, outside the
-    // pitch, with a soft cone of light falling across the grass.
+    // pitch, with a soft cone of light falling across the grass. The cones
+    // never move, so their gradients are built once (see floodGrads below)
+    // instead of four new gradients every frame.
     if (st.stars) {
-      for (const [lx, ly, cx, cy] of [[20, 92, 320, 300], [1260, 92, 960, 300], [20, 672, 320, 470], [1260, 672, 960, 470]]) {
-        const grad = context.createLinearGradient(lx, ly, cx, cy);
-        grad.addColorStop(0, 'rgba(255,255,220,0.16)');
-        grad.addColorStop(1, 'rgba(255,255,220,0)');
-        context.fillStyle = grad;
+      for (let f = 0; f < FLOODLIGHTS.length; f += 1) {
+        const [lx, ly, cx, cy] = FLOODLIGHTS[f];
+        context.fillStyle = floodGrads[f];
         context.beginPath();
         context.moveTo(lx, ly); context.lineTo(cx - 90, cy); context.lineTo(cx + 90, cy); context.closePath(); context.fill();
         context.strokeStyle = 'rgba(255,255,255,0.6)';
@@ -102,12 +117,9 @@ export function createRenderer(canvas) {
         context.beginPath(); context.arc(lx, ly - 10, 13, 0, Math.PI * 2); context.fill();
       }
     }
-    // Dusk: a low sun glow in the top corners of the stands.
+    // Dusk: a low sun glow in the top corners of the stands (gradient built once).
     if (state.stadium === 'senja') {
-      const glow = context.createRadialGradient(20, 92, 4, 20, 92, 90);
-      glow.addColorStop(0, 'rgba(255,154,61,0.55)');
-      glow.addColorStop(1, 'rgba(255,154,61,0)');
-      context.fillStyle = glow;
+      context.fillStyle = duskGlow;
       context.fillRect(0, 87, 120, 120);
     }
     // Crowd in team blocks, not confetti: the left stand is Senja's end
@@ -175,108 +187,123 @@ export function createRenderer(canvas) {
       context.fillStyle = fc;
       context.beginPath(); context.moveTo(fx, 688); context.lineTo(fx + 16, 692); context.lineTo(fx, 697); context.closePath(); context.fill();
     }
-    // Rain: diagonal streaks drifting down.
-    if (st.rain) {
-      context.strokeStyle = 'rgba(200,220,255,0.35)';
-      context.lineWidth = 1.5;
-      for (let i = 0; i < 90; i += 1) {
-        const x = (hash01(i * 13 + 1) * FIELD.width + now * 60) % FIELD.width;
-        const y = (hash01(i * 17 + 2) * FIELD.height + now * 260) % FIELD.height;
-        context.beginPath(); context.moveTo(x, y); context.lineTo(x - 8, y + 18); context.stroke();
-      }
-    }
+    // (Rain is drawn once per frame in draw(), over the whole field — the
+    // second rain pass that used to live here doubled the streaks and the
+    // stroke count for no visual gain.)
   }
 
-  function drawPitch(state) {
+  function drawPitch(state, target) {
+    // The pitch never changes during a match (stripes, speckle, lines,
+    // boxes, goals), so it is painted once per stadium into an offscreen
+    // canvas and blitted every frame instead of ~300 fill/stroke ops.
+    const c = target || context;
     const st = stadiumOf(state);
     // Mown stripes, with a soft vertical shade so the grass has depth.
     const stripes = 12;
     for (let i = 0; i < stripes; i += 1) {
-      context.fillStyle = i % 2 === 0 ? st.stripeA : st.stripeB;
-      context.fillRect(PITCH.x + (i * PITCH.width) / stripes, PITCH.y, PITCH.width / stripes + 1, PITCH.height);
+      c.fillStyle = i % 2 === 0 ? st.stripeA : st.stripeB;
+      c.fillRect(PITCH.x + (i * PITCH.width) / stripes, PITCH.y, PITCH.width / stripes + 1, PITCH.height);
     }
-    const shade = context.createLinearGradient(0, PITCH.y, 0, PITCH.y + PITCH.height);
+    const shade = c.createLinearGradient(0, PITCH.y, 0, PITCH.y + PITCH.height);
     shade.addColorStop(0, 'rgba(255,255,255,0.07)');
     shade.addColorStop(0.5, 'rgba(0,0,0,0)');
     shade.addColorStop(1, 'rgba(0,0,0,0.10)');
-    context.fillStyle = shade;
-    context.fillRect(PITCH.x, PITCH.y, PITCH.width, PITCH.height);
+    c.fillStyle = shade;
+    c.fillRect(PITCH.x, PITCH.y, PITCH.width, PITCH.height);
     // Grass speckle: deterministic, faint, so the stripes do not look flat.
     for (let i = 0; i < 260; i += 1) {
       const x = PITCH.x + hash01(i * 3 + 1) * PITCH.width;
       const y = PITCH.y + hash01(i * 7 + 2) * PITCH.height;
-      context.fillStyle = hash01(i) < 0.5 ? 'rgba(255,255,255,0.05)' : 'rgba(0,0,0,0.06)';
-      context.fillRect(x, y, 2, 2);
+      c.fillStyle = hash01(i) < 0.5 ? 'rgba(255,255,255,0.05)' : 'rgba(0,0,0,0.06)';
+      c.fillRect(x, y, 2, 2);
     }
     // Boundary, halfway line, centre circle and spot.
-    context.strokeStyle = PALETTE.line;
-    context.lineWidth = 3;
-    context.strokeRect(PITCH.x, PITCH.y, PITCH.width, PITCH.height);
-    context.beginPath();
-    context.moveTo(PITCH.x + PITCH.width / 2, PITCH.y);
-    context.lineTo(PITCH.x + PITCH.width / 2, PITCH.y + PITCH.height);
-    context.stroke();
-    context.beginPath();
-    context.arc(PITCH.x + PITCH.width / 2, PITCH.y + PITCH.height / 2, 80, 0, Math.PI * 2);
-    context.stroke();
-    context.beginPath();
-    context.arc(PITCH.x + PITCH.width / 2, PITCH.y + PITCH.height / 2, 70, 0, Math.PI * 2);
-    context.strokeStyle = 'rgba(255,255,255,0.35)';
-    context.lineWidth = 1.5;
-    context.stroke();
-    context.fillStyle = PALETTE.line;
-    context.beginPath();
-    context.arc(PITCH.x + PITCH.width / 2, PITCH.y + PITCH.height / 2, 5, 0, Math.PI * 2);
-    context.fill();
+    c.strokeStyle = PALETTE.line;
+    c.lineWidth = 3;
+    c.strokeRect(PITCH.x, PITCH.y, PITCH.width, PITCH.height);
+    c.beginPath();
+    c.moveTo(PITCH.x + PITCH.width / 2, PITCH.y);
+    c.lineTo(PITCH.x + PITCH.width / 2, PITCH.y + PITCH.height);
+    c.stroke();
+    c.beginPath();
+    c.arc(PITCH.x + PITCH.width / 2, PITCH.y + PITCH.height / 2, 80, 0, Math.PI * 2);
+    c.stroke();
+    c.beginPath();
+    c.arc(PITCH.x + PITCH.width / 2, PITCH.y + PITCH.height / 2, 70, 0, Math.PI * 2);
+    c.strokeStyle = 'rgba(255,255,255,0.35)';
+    c.lineWidth = 1.5;
+    c.stroke();
+    c.fillStyle = PALETTE.line;
+    c.beginPath();
+    c.arc(PITCH.x + PITCH.width / 2, PITCH.y + PITCH.height / 2, 5, 0, Math.PI * 2);
+    c.fill();
     // Corner arcs.
-    context.strokeStyle = PALETTE.line;
-    context.lineWidth = 3;
+    c.strokeStyle = PALETTE.line;
+    c.lineWidth = 3;
     for (const [cx, cy, a0, a1] of [
       [PITCH.x, PITCH.y, 0, Math.PI / 2],
       [PITCH.x + PITCH.width, PITCH.y, Math.PI / 2, Math.PI],
       [PITCH.x + PITCH.width, PITCH.y + PITCH.height, Math.PI, Math.PI * 1.5],
       [PITCH.x, PITCH.y + PITCH.height, Math.PI * 1.5, Math.PI * 2],
     ]) {
-      context.beginPath();
-      context.arc(cx, cy, 20, a0, a1);
-      context.stroke();
+      c.beginPath();
+      c.arc(cx, cy, 20, a0, a1);
+      c.stroke();
     }
     // Penalty boxes, six-yard boxes, arcs and spots.
     for (const side of [0, 1]) {
       const bx = side === 0 ? PITCH.x : PITCH.x + PITCH.width - 180;
-      context.strokeRect(bx, PITCH.y + 150, 180, PITCH.height - 300);
+      c.strokeRect(bx, PITCH.y + 150, 180, PITCH.height - 300);
       const sx = side === 0 ? PITCH.x + 70 : PITCH.x + PITCH.width - 70;
-      context.strokeRect(sx, PITCH.y + 240, 70 * (side === 0 ? 1 : -1), PITCH.height - 480);
-      context.beginPath();
-      context.arc(side === 0 ? PITCH.x + 180 : PITCH.x + PITCH.width - 180, PITCH.y + PITCH.height / 2, 60, side === 0 ? -Math.PI / 3 : Math.PI * 2 / 3, side === 0 ? Math.PI / 3 : Math.PI * 4 / 3);
-      context.stroke();
-      context.fillStyle = PALETTE.line;
-      context.beginPath();
-      context.arc(side === 0 ? PITCH.x + 130 : PITCH.x + PITCH.width - 130, PITCH.y + PITCH.height / 2, 4, 0, Math.PI * 2);
-      context.fill();
+      c.strokeRect(sx, PITCH.y + 240, 70 * (side === 0 ? 1 : -1), PITCH.height - 480);
+      c.beginPath();
+      c.arc(side === 0 ? PITCH.x + 180 : PITCH.x + PITCH.width - 180, PITCH.y + PITCH.height / 2, 60, side === 0 ? -Math.PI / 3 : Math.PI * 2 / 3, side === 0 ? Math.PI / 3 : Math.PI * 4 / 3);
+      c.stroke();
+      c.fillStyle = PALETTE.line;
+      c.beginPath();
+      c.arc(side === 0 ? PITCH.x + 130 : PITCH.x + PITCH.width - 130, PITCH.y + PITCH.height / 2, 4, 0, Math.PI * 2);
+      c.fill();
     }
     // Goals: a dark net first, so the crowd and ad boards behind it cannot
     // show through the cross-hatch, then white posts with a net.
     for (const side of [0, 1]) {
       const gx = side === 0 ? PITCH.x - GOAL.depth : PITCH.x + PITCH.width;
-      context.fillStyle = '#123524';
-      context.fillRect(gx, GOAL.top, GOAL.depth, GOAL.bottom - GOAL.top);
-      context.strokeStyle = '#ffffff';
-      context.lineWidth = 4;
-      context.strokeRect(gx, GOAL.top, GOAL.depth, GOAL.bottom - GOAL.top);
-      context.lineWidth = 1;
-      context.strokeStyle = 'rgba(255,255,255,0.55)';
+      c.fillStyle = '#123524';
+      c.fillRect(gx, GOAL.top, GOAL.depth, GOAL.bottom - GOAL.top);
+      c.strokeStyle = '#ffffff';
+      c.lineWidth = 4;
+      c.strokeRect(gx, GOAL.top, GOAL.depth, GOAL.bottom - GOAL.top);
+      c.lineWidth = 1;
+      c.strokeStyle = 'rgba(255,255,255,0.55)';
       for (let y = GOAL.top + 12; y < GOAL.bottom; y += 12) {
-        context.beginPath(); context.moveTo(gx, y); context.lineTo(gx + GOAL.depth, y); context.stroke();
+        c.beginPath(); c.moveTo(gx, y); c.lineTo(gx + GOAL.depth, y); c.stroke();
       }
       for (let x = gx + 8; x < gx + GOAL.depth; x += 8) {
-        context.beginPath(); context.moveTo(x, GOAL.top); context.lineTo(x, GOAL.bottom); context.stroke();
+        c.beginPath(); c.moveTo(x, GOAL.top); c.lineTo(x, GOAL.bottom); c.stroke();
       }
       // Posts: bright caps at the mouth corners.
-      context.fillStyle = '#ffffff';
-      context.fillRect(gx - 2, GOAL.top - 3, GOAL.depth + 4, 6);
-      context.fillRect(gx - 2, GOAL.bottom - 3, GOAL.depth + 4, 6);
+      c.fillStyle = '#ffffff';
+      c.fillRect(gx - 2, GOAL.top - 3, GOAL.depth + 4, 6);
+      c.fillRect(gx - 2, GOAL.bottom - 3, GOAL.depth + 4, 6);
     }
+  }
+
+  // Cached pitch per stadium: the offscreen canvas holds the fully painted
+  // pitch; drawPitchCached blits it. The cache key is the stadium name, so
+  // switching stadiums (1/2/3) rebuilds it once and reuses it after.
+  const pitchCache = new Map();
+  function drawPitchCached(state) {
+    const key = state.stadium;
+    let cached = pitchCache.get(key);
+    if (!cached) {
+      cached = document.createElement('canvas');
+      cached.width = FIELD.width;
+      cached.height = FIELD.height;
+      const off = cached.getContext('2d');
+      drawPitch(state, off);
+      pitchCache.set(key, cached);
+    }
+    context.drawImage(cached, 0, 0);
   }
 
   // Ball trail + spin, kept in the renderer (purely visual, never in the rules).
@@ -514,10 +541,41 @@ export function createRenderer(canvas) {
     context.fillRect(0, 88, FIELD.width, 2);
   }
 
-  function drawPanel(title, lines, prompt, chips) {
+  /** A gold trophy, drawn with canvas shapes (original art, no emoji): a cup
+   * with two handles on a stem and a plinth, centred at (cx, top). */
+  function drawTrophy(cx, top) {
+    context.fillStyle = PALETTE.gold;
+    context.strokeStyle = '#8a6d1a';
+    context.lineWidth = 2;
+    // Handles.
+    context.beginPath(); context.arc(cx - 26, top + 16, 12, Math.PI * 0.5, Math.PI * 1.5); context.stroke();
+    context.beginPath(); context.arc(cx + 26, top + 16, 12, Math.PI * 1.5, Math.PI * 0.5); context.stroke();
+    // Cup.
+    context.beginPath();
+    context.moveTo(cx - 26, top);
+    context.lineTo(cx + 26, top);
+    context.quadraticCurveTo(cx + 22, top + 34, cx, top + 40);
+    context.quadraticCurveTo(cx - 22, top + 34, cx - 26, top);
+    context.closePath();
+    context.fill();
+    context.stroke();
+    // Highlight on the cup.
+    context.fillStyle = 'rgba(255,255,255,0.35)';
+    context.fillRect(cx - 18, top + 6, 6, 22);
+    // Stem and plinth.
+    context.fillStyle = PALETTE.gold;
+    context.fillRect(cx - 4, top + 40, 8, 12);
+    context.fillRect(cx - 18, top + 52, 36, 6);
+    context.fillRect(cx - 24, top + 58, 48, 8);
+    context.strokeRect(cx - 24, top + 58, 48, 8);
+  }
+
+  function drawPanel(title, lines, prompt, chips, emblem) {
     const width = 680;
     const chipRow = chips ? 56 : 0;
-    const height = 150 + chipRow + lines.length * 36 + 70;
+    // A trophy emblem adds a row above the title, so the cup has room.
+    const emblemRow = emblem === 'trophy' ? 78 : 0;
+    const height = 150 + emblemRow + chipRow + lines.length * 36 + 70;
     const x = (FIELD.width - width) / 2;
     const y = (FIELD.height - height) / 2;
     context.fillStyle = 'rgba(10, 26, 18, 0.88)';
@@ -525,12 +583,13 @@ export function createRenderer(canvas) {
     context.strokeStyle = PALETTE.gold;
     context.lineWidth = 3;
     context.strokeRect(x, y, width, height);
-    text(title, FIELD.width / 2, y + 74, 46, '#ffffff', 'center', 'middle');
+    if (emblem === 'trophy') drawTrophy(FIELD.width / 2, y + 16);
+    text(title, FIELD.width / 2, y + 74 + emblemRow, 46, '#ffffff', 'center', 'middle');
     if (chips) {
       // Two team chips with a VS between them, under the title.
       const cw = 210;
       const ch = 40;
-      const cy = y + 104;
+      const cy = y + 104 + emblemRow;
       context.fillStyle = chips[0].color;
       context.fillRect(FIELD.width / 2 - cw - 30, cy, cw, ch);
       text(chips[0].label, FIELD.width / 2 - cw / 2 - 30, cy + ch / 2 + 1, 22, '#ffffff', 'center', 'middle');
@@ -540,9 +599,27 @@ export function createRenderer(canvas) {
       text('VS', FIELD.width / 2, cy + ch / 2 + 1, 20, PALETTE.gold, 'center', 'middle');
     }
     for (let i = 0; i < lines.length; i += 1) {
-      plain(lines[i], FIELD.width / 2, y + 128 + chipRow + i * 36, 21, PALETTE.muted, 'center', 'middle');
+      plain(lines[i], FIELD.width / 2, y + 128 + emblemRow + chipRow + i * 36, 21, PALETTE.muted, 'center', 'middle');
     }
     text(prompt, FIELD.width / 2, y + height - 34, 23, PALETTE.gold, 'center', 'middle');
+  }
+
+  /** Confetti raining over the whole field, for the champions screen. */
+  function drawChampionConfetti() {
+    const now = Date.now() / 1000;
+    for (let i = 0; i < 90; i += 1) {
+      const x = hash01(i * 11 + 5) * FIELD.width;
+      const y = ((hash01(i * 7 + 3) * FIELD.height + now * 90) % FIELD.height) - 10;
+      context.fillStyle = CROWD_COLORS[i % CROWD_COLORS.length];
+      context.fillRect(x, y, 7, 10);
+    }
+  }
+
+  /** The tournament path so far: "Semifinal: Senja 2 - 1 Biru Malam" etc.,
+   * from the results the world recorded after each knockout match. */
+  function tournamentPathLines(state) {
+    const names = { semi: 'Semifinal', final: 'Final' };
+    return state.tournament.results.map((r) => `${names[r.round] || r.round}: Senja ${r.red} - ${r.blue} ${r.opponent}`);
   }
 
   /** Full match stats, shared by the champion and full-time panels. */
@@ -621,7 +698,7 @@ export function createRenderer(canvas) {
       lastKick: { player: -1, at: -1 },
       phase: 'play',
     };
-    drawPitch(state);
+    drawPitchCached(state);
     drawPlayers(replayState, SCREEN_PLAY);
     drawBall(replayState, false);
     // REPLAY tag, broadcast style, with the shot analysis under it.
@@ -656,7 +733,7 @@ export function createRenderer(canvas) {
     if (inReplay) {
       drawReplay(state);
     } else {
-      drawPitch(state);
+      drawPitchCached(state);
       drawPlayers(state, screen);
       drawBall(state);
     }
@@ -718,11 +795,16 @@ export function createRenderer(canvas) {
       const r = state.score.red;
       const b = state.score.blue;
       if (state.champion) {
+        // Champions get the full treatment: confetti raining over the field,
+        // a gold trophy above the title, and the road to the title — the
+        // semifinal and final scores the world recorded on the way.
+        drawChampionConfetti();
         drawPanel('JUARA TURNAMEN!', [
           `Senja FC ${r}  -  ${b} ${state.opponent.full}`,
           'Senja FC menjuarai turnamen 4 tim di Stadion Senja!',
+          ...tournamentPathLines(state),
           ...statLines(state),
-        ], 'Tekan R atau Space untuk main lagi');
+        ], 'Tekan R atau Space untuk main lagi', null, 'trophy');
       } else {
         const winner = r > b ? 'Senja FC menang!' : b > r ? `${state.opponent.full} menang!` : 'Hasil imbang!';
         const lines = [
