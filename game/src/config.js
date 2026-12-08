@@ -18,10 +18,39 @@ export const GOAL_PAUSE = 2.5;
 export const PLAYER = { radius: 16, speed: 300, aiSpeed: 245, gkSpeed: 260 };
 export const BALL = { radius: 9, maxSpeed: 950, shootSpeed: 820, aiShootSpeed: 850 };
 
+/** Speed by role: forwards are the quickest, keepers the slowest. */
+export const ROLE_SPEED = { fw: 330, mf: 305, df: 285, gk: 265 };
+export const ROLE_LABEL = { gk: 'GK', df: 'DF', mf: 'MF', fw: 'FW' };
+
 export const TEAMS = {
   red: { name: 'SENJA', full: 'Senja FC', color: '#e5484d', dark: '#a92c30', attack: 1 },
   blue: { name: 'BIRU', full: 'Biru Malam', color: '#3b82f6', dark: '#1d4fa8', attack: -1 },
 };
+
+/** Four opponents, each harder than the last: name, shirt colour, AI skill. */
+export const OPPONENTS = [
+  { name: 'BIRU', full: 'Biru Malam', color: '#3b82f6', dark: '#1d4fa8', skill: 1.0 },
+  { name: 'RIMBA', full: 'Hijau Rimba', color: '#22a06b', dark: '#14663f', skill: 1.06 },
+  { name: 'PETIR', full: 'Kuning Petir', color: '#f2b705', dark: '#9a7400', skill: 1.12 },
+  { name: 'BADAI', full: 'Ungu Badai', color: '#8b5cf6', dark: '#5b21b6', skill: 1.18 },
+];
+
+/** Three stadiums: dusk, night under floodlights, and rain. */
+export const STADIUMS = {
+  senja: {
+    key: 'senja', name: 'Stadion Senja', stripeA: '#2e9e4f', stripeB: '#279144',
+    backdrop: '#0c1f14', stand: '#12291a', sky: '#ff9a3d', stars: false, rain: false,
+  },
+  malam: {
+    key: 'malam', name: 'Stadion Malam', stripeA: '#1f7a44', stripeB: '#1a6b3a',
+    backdrop: '#060d1f', stand: '#0d1830', sky: '#7dd3fc', stars: true, rain: false,
+  },
+  hujan: {
+    key: 'hujan', name: 'Stadion Hujan', stripeA: '#2b8a6b', stripeB: '#247a5e',
+    backdrop: '#0a1a1c', stand: '#10262a', sky: '#94a3b8', stars: false, rain: true,
+  },
+};
+export const STADIUM_KEYS = ['senja', 'malam', 'hujan'];
 
 /** Home formation spots, red attacks right, blue attacks left. */
 export const FORMATION = {

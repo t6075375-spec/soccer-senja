@@ -4,7 +4,7 @@
 // flags, so the caller can react without the world knowing about screens or sound.
 // Nothing here allocates after createWorld returns.
 
-import { BALL, FORMATION, GOAL, GOAL_PAUSE, MATCH_LENGTH, PITCH, PLAYER, STEP, TEAMS } from './config.js';
+import { BALL, FORMATION, GOAL, GOAL_PAUSE, MATCH_LENGTH, OPPONENTS, PITCH, PLAYER, ROLE_SPEED, STEP, TEAMS } from './config.js';
 
 export const EVENT_GOAL_RED = 1;
 export const EVENT_GOAL_BLUE = 2;
@@ -21,7 +21,7 @@ function dist(ax, ay, bx, by) {
   return Math.sqrt(dx * dx + dy * dy);
 }
 
-export function createWorld(random) {
+export function createWorld(random, options = {}) {
   const players = [];
   for (const team of ['red', 'blue']) {
     for (let i = 0; i < FORMATION[team].length; i += 1) {
@@ -30,7 +30,8 @@ export function createWorld(random) {
         team, role: home.role, number: i + 1,
         homeX: home.x, homeY: home.y,
         x: home.x, y: home.y, vx: 0, vy: 0,
-        shootCooldown: 0, dribbleCooldown: 0,
+        speed: ROLE_SPEED[home.role],
+        stamina: 100, shootCooldown: 0, dribbleCooldown: 0, passCooldown: 0,
       });
     }
   }
@@ -43,7 +44,38 @@ export function createWorld(random) {
     controlled: 4, // index into players: the red forward at kick-off
     autoRed: false,
     kickTimer: 0,
+    stadium: options.stadium || 'senja',
+    opponentIndex: options.opponent ?? 0,
+    opponent: OPPONENTS[options.opponent ?? 0],
+    stats: { shots: 0, passes: 0, goals: 0 },
+    champion: false,
+    tournament: {
+      enabled: Boolean(options.tournament),
+      round: 'semi', // 'semi' | 'final' | 'done'
+      opponents: [0, 2], // semifinal vs Biru Malam, final vs Kuning Petir
+      match: 0,
+      results: [],
+    },
   };
+
+  /** Apply an opponent/stadium choice and re-tune the blue team's speed. */
+  function applyOpponent() {
+    state.opponent = OPPONENTS[state.opponentIndex];
+    for (const p of players) {
+      if (p.team !== 'blue') continue;
+      p.speed = ROLE_SPEED[p.role] * state.opponent.skill;
+    }
+  }
+  applyOpponent();
+
+  function setOptions(opts = {}) {
+    if (opts.stadium) state.stadium = opts.stadium;
+    if (opts.opponent !== undefined && opts.opponent !== null) {
+      state.opponentIndex = opts.opponent;
+      applyOpponent();
+    }
+    if (opts.tournament !== undefined) state.tournament.enabled = Boolean(opts.tournament);
+  }
 
   function resetPositions(kickoffTeam) {
     for (const p of players) {
@@ -73,7 +105,50 @@ export function createWorld(random) {
     state.lastScorer = null;
     state.goalMessage = '';
     state.kickTimer = 0;
+    state.stats = { shots: 0, passes: 0, goals: 0 };
+    state.champion = false;
+    for (const p of players) p.stamina = 100;
     resetPositions('red');
+  }
+
+  /** Start a fresh match against opponent `idx`, keeping the tournament state. */
+  function resetMatch(idx) {
+    if (idx !== undefined && idx !== null) {
+      state.opponentIndex = idx;
+      applyOpponent();
+    }
+    reset();
+  }
+
+  /** Start the mini-tournament: semifinal, then the final if Senja wins. */
+  function startTournament() {
+    state.tournament.enabled = true;
+    state.tournament.round = 'semi';
+    state.tournament.match = 0;
+    state.tournament.results = [];
+    resetMatch(state.tournament.opponents[0]);
+  }
+
+  /**
+   * After a tournament match ends: 'advance' (semifinal won, final next),
+   * 'champion' (final won), or 'out' (lost or drew in a knockout match).
+   */
+  function tournamentResult() {
+    if (!state.tournament.enabled) return 'out';
+    const won = state.score.red > state.score.blue;
+    state.tournament.results.push({
+      round: state.tournament.round, opponent: state.opponent.full,
+      red: state.score.red, blue: state.score.blue, won,
+    });
+    if (!won) { state.tournament.round = 'done'; return 'out'; }
+    if (state.tournament.round === 'semi') {
+      state.tournament.round = 'final';
+      state.tournament.match = 1;
+      return 'advance';
+    }
+    state.tournament.round = 'done';
+    state.champion = true;
+    return 'champion';
   }
 
   /** The red outfield player nearest the ball — the one the human controls. */
@@ -133,8 +208,8 @@ export function createWorld(random) {
       const near = Math.abs(ball.x - gx) < 550;
       // The keeper shades toward the ball but never covers the whole mouth:
       // he sits part-way between the ball's height and the middle.
-      const gy = near ? clamp(360 + (ball.y - 360) * 0.6, GOAL.top - 40, GOAL.bottom + 40) : 360;
-      moveToward(p, gx, gy, 200, dt);
+      const gy = near ? clamp(360 + (ball.y - 360) * 0.45, GOAL.top - 40, GOAL.bottom + 40) : 360;
+      moveToward(p, gx, gy, p.speed * 0.8, dt);
       return 0;
     }
     const chaser = nearestOutfield(p.team);
@@ -144,8 +219,8 @@ export function createWorld(random) {
       // a shot from a corner can only run along the wall, never into the mouth.
       const goalX = TEAMS[p.team].attack > 0 ? PITCH.x + PITCH.width : PITCH.x;
       const goalDist = Math.abs(ball.x - goalX);
-      const inFront = Math.abs(ball.y - 360) < 170;
-      if (ballDist < 34 && p.shootCooldown <= 0 && goalDist < 850 && inFront) return shoot(p, BALL.aiShootSpeed);
+      const inFront = Math.abs(ball.y - 360) < 210;
+      if (ballDist < 38 && p.shootCooldown <= 0 && goalDist < 980 && inFront) return shoot(p, BALL.aiShootSpeed);
       // Dribble: nudge the ball upfield toward the opponent's goal, and back
       // toward the middle when it is pinned near a corner.
       if (ballDist < 40 && p.dribbleCooldown <= 0) {
@@ -153,13 +228,13 @@ export function createWorld(random) {
         ball.vy += clamp((360 - ball.y) * 1.2, -180, 180);
         p.dribbleCooldown = 0.35;
       }
-      moveToward(p, ball.x, ball.y, PLAYER.aiSpeed, dt);
+      moveToward(p, ball.x, ball.y, p.speed, dt);
       return 0;
     }
     // Everyone else drifts back toward their home spot, biased toward the ball's side.
     const tx = p.homeX + (ball.x - 640) * 0.18;
     const ty = p.homeY + (ball.y - 360) * 0.25;
-    moveToward(p, tx, ty, PLAYER.aiSpeed * 0.7, dt);
+    moveToward(p, tx, ty, p.speed * 0.7, dt);
     return 0;
   }
 
@@ -232,13 +307,40 @@ export function createWorld(random) {
       events |= aiAct(controlled, dt);
     } else {
       if (controlled.shootCooldown > 0) controlled.shootCooldown -= dt;
+      if (controlled.passCooldown > 0) controlled.passCooldown -= dt;
+      // Sprint (Shift): 35% faster while stamina lasts, then it drains away.
+      const sprinting = Boolean(input.sprint) && controlled.stamina > 0;
+      if (sprinting) controlled.stamina = Math.max(0, controlled.stamina - 30 * dt);
+      else controlled.stamina = Math.min(100, controlled.stamina + 12 * dt);
+      const speed = controlled.speed * (sprinting ? 1.35 : 1);
       const len = Math.sqrt(input.dx * input.dx + input.dy * input.dy) || 1;
       const moving = input.dx !== 0 || input.dy !== 0;
-      controlled.vx = moving ? (input.dx / len) * PLAYER.speed : 0;
-      controlled.vy = moving ? (input.dy / len) * PLAYER.speed : 0;
+      controlled.vx = moving ? (input.dx / len) * speed : 0;
+      controlled.vy = moving ? (input.dy / len) * speed : 0;
       controlled.x = clamp(controlled.x + controlled.vx * dt, PITCH.x + PLAYER.radius, PITCH.x + PITCH.width - PLAYER.radius);
       controlled.y = clamp(controlled.y + controlled.vy * dt, PITCH.y + PLAYER.radius, PITCH.y + PITCH.height - PLAYER.radius);
-      if (input.shoot && controlled.shootCooldown <= 0 && dist(controlled.x, controlled.y, ball.x, ball.y) < 46) {
+      const nearBall = dist(controlled.x, controlled.y, ball.x, ball.y) < 46;
+      if (input.pass && controlled.passCooldown <= 0 && nearBall) {
+        // Pass (X): roll the ball to the red teammate furthest upfield.
+        let best = null;
+        let bestScore = -Infinity;
+        for (const p of players) {
+          if (p.team !== 'red' || p === controlled || p.role === 'gk') continue;
+          const s = p.x - controlled.x + (p.role === 'fw' ? 60 : 0);
+          if (s > bestScore) { bestScore = s; best = p; }
+        }
+        if (best) {
+          const dx = best.x - ball.x;
+          const dy = best.y - ball.y;
+          const d = Math.sqrt(dx * dx + dy * dy) || 1;
+          ball.vx = (dx / d) * 560;
+          ball.vy = (dy / d) * 560;
+          controlled.passCooldown = 0.6;
+          state.stats.passes += 1;
+          events |= EVENT_KICK;
+        }
+      } else if (input.shoot && controlled.shootCooldown <= 0 && nearBall) {
+        state.stats.shots += 1;
         events |= shoot(controlled, BALL.shootSpeed);
       }
     }
@@ -259,13 +361,14 @@ export function createWorld(random) {
     if (ball.x < PITCH.x && ball.y > GOAL.top && ball.y < GOAL.bottom) {
       state.score.blue += 1;
       state.lastScorer = 'blue';
-      state.goalMessage = 'Biru Malam mencetak gol!';
+      state.goalMessage = `${state.opponent.full} mencetak gol!`;
       state.phase = 'goal';
       state.goalTimer = GOAL_PAUSE;
       return events | EVENT_GOAL_BLUE;
     }
     if (ball.x > PITCH.x + PITCH.width && ball.y > GOAL.top && ball.y < GOAL.bottom) {
       state.score.red += 1;
+      state.stats.goals += 1;
       state.lastScorer = 'red';
       state.goalMessage = 'Senja FC mencetak gol!';
       state.phase = 'goal';
@@ -282,5 +385,5 @@ export function createWorld(random) {
   }
 
   reset();
-  return { state, reset, step };
+  return { state, reset, step, setOptions, resetMatch, startTournament, tournamentResult };
 }

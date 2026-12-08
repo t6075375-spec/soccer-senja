@@ -4,10 +4,11 @@
 //
 // ?seed=N fixes the match. ?shot=start|play|goal|end (with &seed=N) stages that scene
 // instead of running the loop, paints it twice and sets window.__shotReady for a screenshot.
-import { MATCH_LENGTH, STEP } from './config.js';
+// ?stadium=senja|malam|hujan, ?opponent=0..3 and ?tournament=1 pick the opening setup.
+import { MATCH_LENGTH, STADIUM_KEYS, STEP } from './config.js';
 import { createRandom } from './random.js';
 import { createWorld, EVENT_END, EVENT_GOAL_BLUE, EVENT_GOAL_RED, EVENT_KICK } from './world.js';
-import { ACTION_CONFIRM, ACTION_PAUSE, ACTION_RESTART, ACTION_SHOOT, createInput } from './input.js';
+import { ACTION_CONFIRM, ACTION_PASS, ACTION_PAUSE, ACTION_RESTART, ACTION_SHOOT, createInput } from './input.js';
 import { createRenderer, SCREEN_OVER, SCREEN_PAUSED, SCREEN_PLAY, SCREEN_TITLE } from './render.js';
 import { stageShot } from './shots.js';
 
@@ -17,10 +18,14 @@ const params = new URLSearchParams(window.location.search);
 const shot = params.get('shot');
 const seedParam = Number.parseInt(params.get('seed') ?? '', 10);
 const seed = Number.isInteger(seedParam) ? seedParam : Math.floor(Math.random() * 4294967296);
+const stadiumParam = STADIUM_KEYS.includes(params.get('stadium')) ? params.get('stadium') : 'senja';
+const opponentParam = Number.parseInt(params.get('opponent') ?? '0', 10);
+const opponent = Number.isInteger(opponentParam) && opponentParam >= 0 && opponentParam < 4 ? opponentParam : 0;
+const tournamentParam = params.get('tournament') === '1';
 
 const canvas = document.getElementById('game');
 const status = document.getElementById('status');
-const world = createWorld(createRandom(seed));
+const world = createWorld(createRandom(seed), { stadium: stadiumParam, opponent, tournament: tournamentParam });
 const renderer = createRenderer(canvas);
 renderer.resize();
 window.addEventListener('resize', () => renderer.resize());
@@ -68,24 +73,56 @@ function runGame() {
   let screen = SCREEN_TITLE;
   let accumulator = 0;
   let last = performance.now();
+  let tournamentMode = tournamentParam;
 
   function announce(message) {
     status.textContent = message;
   }
 
   function startGame() {
-    world.reset();
+    if (tournamentMode) world.startTournament();
+    else world.resetMatch(world.state.opponentIndex);
     accumulator = 0;
     screen = SCREEN_PLAY;
-    announce('Kick-off. Senja FC versus Biru Malam.');
+    announce(`Kick-off. Senja FC versus ${world.state.opponent.full}.`);
   }
 
   function endGame() {
-    screen = SCREEN_OVER;
     whistleSound();
     const s = world.state.score;
-    announce(`Full time. Senja FC ${s.red}, Biru Malam ${s.blue}.`);
+    if (world.state.tournament.enabled) {
+      const result = world.tournamentResult();
+      if (result === 'advance') {
+        // Semifinal won: straight into the final against the next opponent.
+        world.resetMatch(world.state.tournament.opponents[1]);
+        screen = SCREEN_PLAY;
+        accumulator = 0;
+        announce(`Lolos ke final! Senja FC versus ${world.state.opponent.full}.`);
+        return;
+      }
+      if (result === 'champion') {
+        screen = SCREEN_OVER;
+        announce('Juara turnamen! Senja FC menang.');
+        return;
+      }
+    }
+    screen = SCREEN_OVER;
+    announce(`Full time. Senja FC ${s.red}, ${world.state.opponent.full} ${s.blue}.`);
   }
+
+  // Title-screen picks: T toggles the tournament, 1/2/3 pick the stadium.
+  window.addEventListener('keydown', (event) => {
+    if (screen !== SCREEN_TITLE || event.repeat) return;
+    if (event.code === 'KeyT') {
+      tournamentMode = !tournamentMode;
+      world.state.tournament.enabled = tournamentMode;
+      announce(tournamentMode ? 'Mode turnamen 4 tim.' : 'Mode pertandingan tunggal.');
+    } else if (event.code === 'Digit1' || event.code === 'Digit2' || event.code === 'Digit3') {
+      const idx = Number(event.code.slice(-1)) - 1;
+      world.setOptions({ stadium: STADIUM_KEYS[idx] });
+      announce(`Stadion ${STADIUM_KEYS[idx]}.`);
+    }
+  });
 
   function handleActions() {
     const actions = input.takeActions();
@@ -111,13 +148,15 @@ function runGame() {
     if (screen === SCREEN_PLAY) {
       const dir = input.direction();
       const shoot = Boolean(actions & ACTION_SHOOT);
+      const pass = Boolean(actions & ACTION_PASS);
+      const sprint = input.sprint();
       while (accumulator >= STEP) {
-        const events = world.step(STEP, { dx: dir.dx, dy: dir.dy, shoot });
+        const events = world.step(STEP, { dx: dir.dx, dy: dir.dy, shoot, pass, sprint });
         if (events & EVENT_KICK) kickSound();
         if (events & (EVENT_GOAL_RED | EVENT_GOAL_BLUE)) {
           goalSound();
           const s = world.state.score;
-          announce(`${world.state.goalMessage} Senja ${s.red}, Biru ${s.blue}.`);
+          announce(`${world.state.goalMessage} Senja ${s.red}, ${world.state.opponent.name} ${s.blue}.`);
         }
         if (events & EVENT_END) { endGame(); break; }
         accumulator -= STEP;

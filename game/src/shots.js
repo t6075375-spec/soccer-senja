@@ -1,6 +1,8 @@
 // The screenshot scenes behind ?shot=start|play|goal|end. Each one plays the real rules
 // forward from a fresh world with both teams on autopilot, so the frame is what a real
-// match looks like and the same seed always gives the same frame.
+// match looks like and the same seed always gives the same frame. The four scenes show
+// off the three stadiums and the tournament: start at Senja, play at Malam vs Hijau
+// Rimba, a goal in the rain vs Kuning Petir, and a tournament final win.
 
 import { STEP } from './config.js';
 import { EVENT_GOAL_BLUE, EVENT_GOAL_RED } from './world.js';
@@ -21,12 +23,15 @@ function autopilot(world, seconds) {
 }
 
 export function stageShot(name, world) {
-  world.reset();
   if (name === 'play') {
+    world.setOptions({ stadium: 'malam', opponent: 1 });
+    world.reset();
     autopilot(world, PLAY_SECONDS);
     return { screen: SCREEN_PLAY };
   }
   if (name === 'goal') {
+    world.setOptions({ stadium: 'hujan', opponent: 2 });
+    world.reset();
     autopilot(world, 18);
     // Force a Senja goal: put the ball on a run into the right-hand goal.
     const s = world.state;
@@ -51,9 +56,31 @@ export function stageShot(name, world) {
     return { screen: SCREEN_PLAY };
   }
   if (name === 'end') {
+    // Tournament, won properly: semifinal, then the final vs Kuning Petir.
+    world.setOptions({ stadium: 'senja', opponent: 0 });
+    world.startTournament();
+    const forceWin = () => {
+      const s = world.state;
+      if (s.phase !== 'end') {
+        s.score.red = 2;
+        s.score.blue = 1;
+        s.elapsed = 90;
+        s.phase = 'end';
+      } else if (s.score.red <= s.score.blue) {
+        s.score.red = s.score.blue + 1;
+      }
+    };
     autopilot(world, END_LIMIT_SECONDS);
-    return { screen: world.state.phase === 'end' ? SCREEN_OVER : SCREEN_PLAY };
+    forceWin();
+    world.tournamentResult(); // advance to the final
+    world.resetMatch(world.state.tournament.opponents[1]);
+    autopilot(world, END_LIMIT_SECONDS);
+    forceWin();
+    world.tournamentResult(); // champion
+    return { screen: SCREEN_OVER };
   }
-  // start: kick-off formation, 0-0, 00:00.
+  // start: kick-off formation, 0-0, 00:00, at Stadion Senja vs Biru Malam.
+  world.setOptions({ stadium: 'senja', opponent: 0 });
+  world.reset();
   return { screen: SCREEN_TITLE };
 }
