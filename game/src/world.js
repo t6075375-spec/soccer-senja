@@ -224,14 +224,22 @@ export function createWorld(random, options = {}) {
     p.y = clamp(p.y + p.vy * dt, PITCH.y + PLAYER.radius, PITCH.y + PITCH.height - PLAYER.radius);
   }
 
-  function shoot(p, power) {
+  function shoot(p, power, targetY = null) {
     const dir = TEAMS[p.team].attack;
-    // Aim for a corner of the mouth, where the keeper is not standing —
+    // A mouse shot aims at the click point: the shot goes where the player
+    // pointed, with only a small spread, so aiming at a corner beats the
+    // keeper and aiming at the keeper's chest gets saved. A keyboard shot
+    // aims for a corner of the mouth, where the keeper is not standing —
     // with a small random spread, so a shot can actually go wide or over
     // the bar instead of every shot in the game being on target.
-    let goalY = random() < 0.5 ? GOAL.top + 18 : GOAL.bottom - 18;
-    goalY += (random() * 2 - 1) * 30;
-    goalY = clamp(goalY, GOAL.top - 34, GOAL.bottom + 34);
+    let goalY;
+    if (targetY !== null && targetY !== undefined) {
+      goalY = clamp(targetY + (random() * 2 - 1) * 12, GOAL.top - 20, GOAL.bottom + 20);
+    } else {
+      goalY = random() < 0.5 ? GOAL.top + 18 : GOAL.bottom - 18;
+      goalY += (random() * 2 - 1) * 30;
+      goalY = clamp(goalY, GOAL.top - 34, GOAL.bottom + 34);
+    }
     const dx = (dir > 0 ? PITCH.x + PITCH.width : PITCH.x) - ball.x;
     const dy = goalY - ball.y;
     const d = Math.sqrt(dx * dx + dy * dy) || 1;
@@ -432,7 +440,8 @@ export function createWorld(random, options = {}) {
       } else if (input.shoot && controlled.shootCooldown <= 0 && nearBall) {
         // A charged shot (hold Space) hits harder than a quick tap.
         // (The shot itself is counted inside shoot().)
-        events |= shoot(controlled, input.shootPower || BALL.shootSpeed);
+        // A mouse shot carries the click point as its aim (input.shootTargetY).
+        events |= shoot(controlled, input.shootPower || BALL.shootSpeed, input.shootTargetY ?? null);
       }
     }
 

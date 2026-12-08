@@ -146,6 +146,27 @@ export function createRenderer(canvas) {
         context.beginPath(); context.arc(x, 692 + row * 15 + wave, 3.5, 0, Math.PI * 2); context.fill();
       }
     }
+    // Advertising boards along both side stands, original sponsors only
+    // (no real brands): vertical boards with rotated text, like a broadcast
+    // stadium. They sit in the 40 px stand bands, clear of the pitch.
+    const adsLeft = [['SENJA COLA', '#7c2d12'], ['KOPI SENJA', '#14532d'], ['WARUNG SENJA', '#1e3a5f']];
+    const adsRight = [['BOLA SENJA', '#581c87'], ['TETRAVOICA', '#0f766e'], ['STADION SENJA', '#7c2d12']];
+    for (let b = 0; b < 3; b += 1) {
+      const by = 150 + b * 190;
+      for (const [boards, bx] of [[adsLeft, 20], [adsRight, 1260]]) {
+        const [label, bg] = boards[b];
+        context.fillStyle = bg;
+        context.fillRect(bx - 18, by, 36, 170);
+        context.strokeStyle = PALETTE.gold;
+        context.lineWidth = 2;
+        context.strokeRect(bx - 18, by, 36, 170);
+        context.save();
+        context.translate(bx, by + 85);
+        context.rotate(bx < 640 ? Math.PI / 2 : -Math.PI / 2);
+        plain(label, 0, 0, 15, '#ffffff', 'center', 'middle');
+        context.restore();
+      }
+    }
     // A couple of flags in the bottom stand.
     for (const [fx, fc] of [[180, '#e5484d'], [1100, '#3b82f6']]) {
       context.strokeStyle = 'rgba(255,255,255,0.7)';
@@ -643,6 +664,7 @@ export function createRenderer(canvas) {
         'Senja FC lawan 4 tim — 90 menit, gol terbanyak menang.',
         `Stadion: ${st.name}  •  Lawan: ${state.opponent.full}`,
         'Gerak: WASD / panah  •  Tembak: tahan Space = keras',
+        'Mouse: tahan klik = charge, arahkan ke gawang, lepas = tembak',
         'Umpan: X  •  Sprint: Shift  •  T: turnamen  •  L: penalti',
         '1/2/3: ganti stadion  •  F: tendangan bebas (5 percobaan)',
       ];
@@ -684,7 +706,7 @@ export function createRenderer(canvas) {
     if (screen === SCREEN_PLAY) {
       context.fillStyle = 'rgba(0,0,0,0.88)';
       context.fillRect(400, FIELD.height - 30, 480, 24);
-      plain('WASD: gerak   •   Space: tembak   •   X: umpan   •   Shift: sprint   •   P: jeda', FIELD.width / 2, FIELD.height - 13, 15, 'rgba(255,255,255,0.9)', 'center', 'middle');
+      plain('WASD: gerak   •   Space / klik tahan: tembak   •   X: umpan   •   Shift: sprint   •   P: jeda', FIELD.width / 2, FIELD.height - 13, 15, 'rgba(255,255,255,0.9)', 'center', 'middle');
     }
   }
 
@@ -711,6 +733,12 @@ export function createRenderer(canvas) {
       context.fillStyle = col < 35 ? penLeft[(row + col) % penLeft.length] : penRight[(row + col) % penRight.length];
       context.fillRect(x, y, 9, 9);
     }
+    // Advertising strip under the stands, original sponsors only.
+    context.fillStyle = '#7c2d12';
+    context.fillRect(0, 238, FIELD.width, 22);
+    context.fillStyle = '#14532d';
+    context.fillRect(0, 238, FIELD.width / 2, 22);
+    plain('SENJA COLA  •  KOPI SENJA  •  WARUNG SENJA  •  BOLA SENJA', FIELD.width / 2, 253, 15, '#ffffff', 'center', 'middle');
     // Pitch.
     const grad = context.createLinearGradient(0, 260, 0, FIELD.height);
     grad.addColorStop(0, '#3d9950');
@@ -849,7 +877,7 @@ export function createRenderer(canvas) {
     context.fillStyle = 'rgba(0,0,0,0.88)';
     context.fillRect(240, FIELD.height - 34, 800, 28);
     plain(pen.message, FIELD.width / 2, FIELD.height - 15, 17, 'rgba(255,255,255,0.9)', 'center', 'middle');
-    plain('A/D: arah  •  W/S: atas/bawah  •  Space: tembak  •  Esc: keluar', FIELD.width / 2, FIELD.height - 52, 15, 'rgba(255,255,255,0.65)', 'center', 'middle');
+    plain('A/D / mouse: arah  •  W/S: atas/bawah  •  Space / klik tahan: power, lepas = tembak  •  Esc: keluar', FIELD.width / 2, FIELD.height - 52, 15, 'rgba(255,255,255,0.65)', 'center', 'middle');
   }
 
   /** Free-kick scene: ball on the spot, a three-man wall, keeper on the line. */
@@ -871,6 +899,12 @@ export function createRenderer(canvas) {
       context.fillStyle = col < 35 ? fkLeft[(row + col) % fkLeft.length] : fkRight[(row + col) % fkRight.length];
       context.fillRect(20 + col * 18, 110 + row * 16, 9, 9);
     }
+    // Advertising strip under the stands, original sponsors only.
+    context.fillStyle = '#7c2d12';
+    context.fillRect(0, 238, FIELD.width, 22);
+    context.fillStyle = '#14532d';
+    context.fillRect(0, 238, FIELD.width / 2, 22);
+    plain('SENJA COLA  •  KOPI SENJA  •  WARUNG SENJA  •  BOLA SENJA', FIELD.width / 2, 253, 15, '#ffffff', 'center', 'middle');
     // Pitch.
     const grad = context.createLinearGradient(0, 260, 0, FIELD.height);
     grad.addColorStop(0, '#3d9950');
@@ -1022,7 +1056,7 @@ export function createRenderer(canvas) {
     context.fillStyle = 'rgba(0,0,0,0.88)';
     context.fillRect(240, FIELD.height - 34, 800, 28);
     plain(fk.message, FIELD.width / 2, FIELD.height - 15, 17, 'rgba(255,255,255,0.9)', 'center', 'middle');
-    plain('A/D: arah  •  W/S: atas/bawah  •  Tahan Space: power, lepas untuk menembak  •  Esc: keluar', FIELD.width / 2, FIELD.height - 52, 15, 'rgba(255,255,255,0.65)', 'center', 'middle');
+    plain('A/D / mouse: arah  •  W/S: atas/bawah  •  Tahan Space / klik: power, lepas = tembak  •  Esc: keluar', FIELD.width / 2, FIELD.height - 52, 15, 'rgba(255,255,255,0.65)', 'center', 'middle');
   }
 
   return { draw, drawPenalty, drawFreeKick, resize };

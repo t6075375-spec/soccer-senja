@@ -97,6 +97,41 @@ function saveSound() {
   beep(300, 0.15, 'square', 0, 0.14);
   beep(220, 0.2, 'square', 0.12, 0.1);
 }
+function crowdGasp() {
+  // A chance, not a goal: the crowd rises for a moment, then settles — a
+  // short, quieter noise swell than the goal roar.
+  try {
+    if (!audio) audio = new (window.AudioContext || window.webkitAudioContext)();
+    if (audio.state === 'suspended') audio.resume();
+    const dur = 0.5;
+    const buffer = audio.createBuffer(1, Math.floor(audio.sampleRate * dur), audio.sampleRate);
+    const data = buffer.getChannelData(0);
+    for (let i = 0; i < data.length; i += 1) {
+      const env = Math.min(1, i / (audio.sampleRate * 0.08)) * (1 - i / data.length);
+      data[i] = (Math.random() * 2 - 1) * 0.16 * env;
+    }
+    const src = audio.createBufferSource();
+    src.buffer = buffer;
+    const gain = audio.createGain();
+    gain.gain.setValueAtTime(0.35, audio.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.001, audio.currentTime + dur);
+    src.connect(gain);
+    gain.connect(audio.destination);
+    src.start();
+  } catch {
+    // No audio, no problem.
+  }
+}
+// Title-screen jingle: a short original fanfare, WebAudio only, no files.
+// It only plays after the player has interacted once (browsers block audio
+// before that), and repeats every few seconds while the title is showing.
+const JINGLE = [
+  [523, 0, 0.14], [659, 0.14, 0.14], [784, 0.28, 0.14], [1047, 0.42, 0.3],
+  [784, 0.78, 0.14], [659, 0.92, 0.14], [784, 1.06, 0.3],
+];
+function playJingle() {
+  for (const [freq, when, dur] of JINGLE) beep(freq, dur, 'triangle', when, 0.09);
+}
 
 function runShot(name) {
   if (name === 'penalty') {
@@ -140,6 +175,16 @@ function runGame() {
   let tournamentMode = tournamentParam;
   let penalty = null;
   let freekick = null;
+  // A pointer tap on the title starts the game on pointerdown, and the
+  // pointerup a moment later would otherwise fire a shot at kick-off (the
+  // forward starts beside the ball). Suppress that one release.
+  let suppressShoot = false;
+  // Audio unlocks on the first interaction; the title jingle repeats from then.
+  let audioUnlocked = false;
+  let lastJingleAt = 0;
+  const unlockAudio = () => { audioUnlocked = true; };
+  window.addEventListener('keydown', unlockAudio, { once: true });
+  window.addEventListener('pointerdown', unlockAudio, { once: true });
 
   function announce(message) {
     status.textContent = message;
@@ -216,8 +261,13 @@ function runGame() {
 
   function handleActions() {
     const actions = input.takeActions();
-    if (screen === SCREEN_TITLE && (actions & (ACTION_CONFIRM | ACTION_SHOOT))) startGame();
-    else if (screen === SCREEN_OVER && (actions & (ACTION_CONFIRM | ACTION_SHOOT | ACTION_RESTART))) startGame();
+    if (screen === SCREEN_TITLE && (actions & (ACTION_CONFIRM | ACTION_SHOOT))) {
+      startGame();
+      suppressShoot = true; // the pointer release that follows must not shoot
+    } else if (screen === SCREEN_OVER && (actions & (ACTION_CONFIRM | ACTION_SHOOT | ACTION_RESTART))) {
+      startGame();
+      suppressShoot = true;
+    }
     else if (screen === SCREEN_PLAY && (actions & ACTION_PAUSE)) {
       screen = SCREEN_PAUSED;
       announce('Paused.');
@@ -245,16 +295,30 @@ function runGame() {
     accumulator += Math.min((now - last) / 1000, MAX_FRAME);
     last = now;
     const actions = handleActions();
+    // Title jingle: only after the first interaction, every 6 seconds.
+    if (screen === SCREEN_TITLE && audioUnlocked && now - lastJingleAt > 6000) {
+      lastJingleAt = now;
+      playJingle();
+    }
     if (screen === SCREEN_PLAY) {
       const dir = input.direction();
-      const shoot = Boolean(actions & ACTION_SHOOT);
+      const shoot = Boolean(actions & ACTION_SHOOT) && !suppressShoot;
       const pass = Boolean(actions & ACTION_PASS);
       const sprint = input.sprint();
       const shootPower = input.shootPower();
+      // A mouse shot aims at the click point; a keyboard shot aims at a corner.
+      const mouseShot = input.mouseShot();
+      const aim = mouseShot ? input.aimPoint() : null;
+      const shootTargetY = aim ? aim.y : null;
       world.state.shotCharge = input.charge();
       while (accumulator >= STEP) {
-        const events = world.step(STEP, { dx: dir.dx, dy: dir.dy, shoot, pass, sprint, shootPower });
-        if (events & EVENT_KICK) kickSound();
+        const events = world.step(STEP, { dx: dir.dx, dy: dir.dy, shoot, pass, sprint, shootPower, shootTargetY });
+        if (events & EVENT_KICK) {
+          kickSound();
+          // A Senja shot is a chance: the crowd rises for a moment.
+          const kicker = world.state.players[world.state.lastKick.player];
+          if (kicker && kicker.team === 'red') crowdGasp();
+        }
         if (events & EVENT_PASS) passSound();
         if (events & (EVENT_GOAL_RED | EVENT_GOAL_BLUE)) {
           goalSound();
@@ -268,6 +332,20 @@ function runGame() {
       if (world.state.phase === 'end' && screen !== SCREEN_OVER) endGame();
     } else if (screen === SCREEN_PENALTY && penalty) {
       const dir = input.direction();
+      input.mouseShot(); // a pointer release here is the shot itself, not an aim
+      // Mouse aim: point at a corner and the aim dot follows the pointer.
+      // Mouse keeper: move the pointer and the keeper follows it.
+      if (input.mouseAimFresh()) {
+        const pt = input.aimPoint();
+        if (pt) {
+          if (penalty.state.phase === 'aim') {
+            penalty.state.aimZone = Math.max(0, Math.min(4, Math.round((pt.x - 510) / 60)));
+            penalty.state.aimHigh = pt.y < 192;
+          } else if (penalty.state.phase === 'keeper') {
+            penalty.state.keeperX = Math.max(500, Math.min(780, pt.x));
+          }
+        }
+      }
       while (accumulator >= STEP) {
         const events = penalty.step(STEP, {
           dx: dir.dx,
@@ -276,7 +354,10 @@ function runGame() {
           shoot: Boolean(actions & ACTION_SHOOT),
         });
         if (events & PEN_KICK) kickSound();
-        if (events & PEN_SAVE) saveSound();
+        if (events & PEN_SAVE) {
+          saveSound();
+          announce(penalty.state.lastResult);
+        }
         if (events & (PEN_GOAL_RED | PEN_GOAL_BLUE)) {
           goalSound();
           announce(penalty.state.lastResult);
@@ -289,6 +370,17 @@ function runGame() {
       }
     } else if (screen === SCREEN_FREEKICK && freekick) {
       const dir = input.direction();
+      input.mouseShot(); // a pointer release here is the shot itself
+      // Mouse aim: point at a corner and the aim dot follows the pointer;
+      // point high for a high shot, low for a low one. The charge comes
+      // from holding the pointer down, exactly like holding Space.
+      if (input.mouseAimFresh() && freekick.state.phase === 'aim') {
+        const pt = input.aimPoint();
+        if (pt) {
+          freekick.state.aimZone = Math.max(0, Math.min(4, Math.round((pt.x - 510) / 60)));
+          freekick.state.aimHigh = pt.y < 192;
+        }
+      }
       // Power for the shot: the charged power of the Space release, or the
       // live charge while Space is still held (for the gauge).
       const shooting = Boolean(actions & ACTION_SHOOT);
@@ -304,7 +396,10 @@ function runGame() {
           power: fkPower,
         });
         if (events & FK_KICK) kickSound();
-        if (events & (FK_SAVE | FK_BLOCK)) saveSound();
+        if (events & (FK_SAVE | FK_BLOCK)) {
+          saveSound();
+          announce(freekick.state.lastResult);
+        }
         if (events & FK_GOAL) {
           goalSound();
           announce(freekick.state.lastResult);
@@ -318,6 +413,7 @@ function runGame() {
     } else {
       accumulator = 0;
     }
+    suppressShoot = false; // only the release right after a tap-to-start is ignored
     if (screen === SCREEN_PENALTY && penalty) renderer.drawPenalty(penalty.state);
     else if (screen === SCREEN_FREEKICK && freekick) renderer.drawFreeKick(freekick.state);
     else renderer.draw(world.state, screen);
