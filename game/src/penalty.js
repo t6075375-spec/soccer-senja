@@ -41,6 +41,7 @@ export function createPenalty(random, opponent) {
     keeperZone: 2,
     targetZone: 2,
     targetHigh: false,
+    missed: false,
     ball: { x: PEN_SPOT.x, y: PEN_SPOT.y, visible: true },
     ballFrom: { x: PEN_SPOT.x, y: PEN_SPOT.y },
     ballTo: { x: PEN_SPOT.x, y: PEN_SPOT.y },
@@ -60,7 +61,9 @@ export function createPenalty(random, opponent) {
     return state.suddenDeath ? 1 : Math.max(0, 5 - taken);
   }
 
-  /** After a blue kick, decide whether the shootout is over. */
+  /** Decide whether the shootout is over — including early, when one side
+   * can no longer be caught with the kicks it has left, so a decided
+   * shootout does not drag on through dead rounds. */
   function checkEnd() {
     if (state.suddenDeath) {
       if (state.kicksRed === state.kicksBlue && state.kicksRed >= 6) {
@@ -68,6 +71,10 @@ export function createPenalty(random, opponent) {
       }
       return false;
     }
+    const remRed = 5 - state.kicksRed;
+    const remBlue = 5 - state.kicksBlue;
+    if (state.redScore > state.blueScore + remBlue) return true;
+    if (state.blueScore > state.redScore + remRed) return true;
     if (state.kicksRed < 5 || state.kicksBlue < 5) return false;
     return state.redScore !== state.blueScore;
   }
@@ -83,11 +90,13 @@ export function createPenalty(random, opponent) {
 
   function nextTurn() {
     if (state.shooter === 'red') {
+      // A red kick can already decide it (e.g. 3-0 after three rounds).
+      if (checkEnd()) return finish();
       state.shooter = 'blue';
       state.phase = 'keeper';
       state.phaseTimer = KEEPER_TIME;
       state.keeperX = PEN_KEEPER_HOME;
-      state.message = `Giliran ${state.opponent.full} menembak — gerakkan kiper dengan A/D!`;
+      state.message = `Giliran ${state.opponent.full} menembak — gerakkan kiper dengan A/D! Berdiri di antara dua zona untuk menutup dua sudut!`;
       return 0;
     }
     // Blue's kick is done: the round ends.
@@ -143,8 +152,14 @@ export function createPenalty(random, opponent) {
   function opponentShoot() {
     state.targetZone = Math.floor(random() * PEN_ZONES.length);
     state.targetHigh = random() < 0.5;
+    // One kick in eight goes wide: even a good shooter misses sometimes,
+    // and it keeps the shootout from feeling rigged against the human
+    // keeper (who only ever covers one or two zones at a time).
+    state.missed = random() < 0.12;
     state.ballFrom = { x: PEN_SPOT.x, y: PEN_SPOT.y };
-    state.ballTo = targetPos(state.targetZone, state.targetHigh);
+    state.ballTo = state.missed
+      ? { x: state.targetZone < 2 ? PEN_ZONES[0] - 70 : PEN_ZONES[4] + 70, y: state.targetHigh ? PEN_HIGH_Y - 40 : PEN_LOW_Y }
+      : targetPos(state.targetZone, state.targetHigh);
     state.phase = 'flight';
     state.phaseTimer = FLIGHT_TIME;
     return PEN_KICK;
@@ -170,11 +185,11 @@ export function createPenalty(random, opponent) {
         state.targetHigh = state.aimHigh;
         state.ballFrom = { x: PEN_SPOT.x, y: PEN_SPOT.y };
         state.ballTo = targetPos(state.targetZone, state.targetHigh);
-        // The AI keeper picks his dive now: he reads the shot about a fifth
-        // of the time, otherwise he guesses a zone at random. (At a third,
+        // The AI keeper picks his dive now: he reads the shot about one
+        // time in seven, otherwise he guesses a zone at random. (At a third,
         // the human scored barely half his kicks while the AI scored four
         // in five — the shootout felt rigged against Senja.)
-        const read = random() < 0.2;
+        const read = random() < 0.15;
         state.keeperZone = read ? state.targetZone : Math.floor(random() * PEN_ZONES.length);
         state.keeperDiveX = PEN_ZONES[state.keeperZone];
         state.phase = 'flight';
@@ -200,6 +215,14 @@ export function createPenalty(random, opponent) {
         if (state.shooter === 'red') {
           events |= resolveFlight();
         } else {
+          // A missed shot counts as a kick but never as a goal.
+          if (state.missed) {
+            state.kicksBlue += 1;
+            state.lastResult = `Meleset! ${state.opponent.full} menembak jauh dari gawang.`;
+            state.phase = 'result';
+            state.phaseTimer = RESULT_TIME;
+            return PEN_SAVE;
+          }
           // The human keeper saves it if he is standing where the ball goes.
           const saved = Math.abs(state.keeperX - state.ballTo.x) < 60;
           state.kicksBlue += 1;

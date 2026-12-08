@@ -9,6 +9,7 @@ export const SCREEN_PLAY = 'play';
 export const SCREEN_PAUSED = 'paused';
 export const SCREEN_OVER = 'over';
 export const SCREEN_PENALTY = 'penalty';
+export const SCREEN_FREEKICK = 'freekick';
 
 const CROWD_COLORS = ['#f2c94c', '#e5484d', '#3b82f6', '#f4f7f5', '#22a06b', '#f2b705', '#8b5cf6', '#ff9a3d'];
 
@@ -109,26 +110,40 @@ export function createRenderer(canvas) {
       context.fillStyle = glow;
       context.fillRect(0, 87, 120, 120);
     }
-    // Crowd in neat rows, not confetti: two columns down each side stand and two
-    // rows along the bottom stand, in team-coloured blocks, bouncing on a goal.
-    // Left stand cheers Senja (red block), right stand the visitors.
+    // Crowd in team blocks, not confetti: the left stand is Senja's end
+    // (reds and whites), the right stand is the visitors' (their colour and
+    // whites), the bottom stand is mixed — so the stands read as two sets
+    // of supporters instead of random coloured noise. A Mexican wave rolls
+    // through every ~25 s even without a goal, and on a goal the stands
+    // jump in a travelling wave.
+    const oppColor = state.opponent ? state.opponent.color : '#3b82f6';
+    const leftBlock = ['#e5484d', '#f4f7f5', '#e5484d', '#a92c30', '#f2c94c'];
+    const rightBlock = [oppColor, '#f4f7f5', oppColor, '#f2c94c', '#ffffff'];
+    const wavePhase = (now % 25) < 2.5 ? (now % 25) / 2.5 : -1; // periodic wave
     for (let row = 0; row < 34; row += 1) {
       for (let col = 0; col < 2; col += 1) {
         const y = 102 + row * 16;
+        const wavePos = wavePhase >= 0 ? wavePhase * 34 : -1;
+        const inWave = wavePos >= 0 && Math.abs(row - wavePos) < 3;
         // On a goal the stands do a wave: a big jump that travels down the rows.
-        const wave = cheering ? -Math.abs(Math.sin(now * 6 - row * 0.55)) * 8 : Math.sin(now * 1.6 + row * 0.5 + col) * 0.7;
-        context.fillStyle = CROWD_COLORS[(row * 2 + col) % CROWD_COLORS.length];
-        context.beginPath(); context.arc(11 + col * 18, y + wave, 4, 0, Math.PI * 2); context.fill();
-        context.fillStyle = CROWD_COLORS[(row * 2 + col + 3) % CROWD_COLORS.length];
-        context.beginPath(); context.arc(FIELD.width - 29 + col * 18, y + wave, 4, 0, Math.PI * 2); context.fill();
+        const wave = cheering ? -Math.abs(Math.sin(now * 6 - row * 0.55)) * 8
+          : inWave ? -6 : Math.sin(now * 1.6 + row * 0.5 + col) * 0.7;
+        context.fillStyle = leftBlock[(row * 2 + col) % leftBlock.length];
+        context.beginPath(); context.arc(11 + col * 18, y + wave, 3.5, 0, Math.PI * 2); context.fill();
+        context.fillStyle = rightBlock[(row * 2 + col + 3) % rightBlock.length];
+        context.beginPath(); context.arc(FIELD.width - 29 + col * 18, y + wave, 3.5, 0, Math.PI * 2); context.fill();
       }
     }
     for (let col = 0; col < 52; col += 1) {
       for (let row = 0; row < 2; row += 1) {
         const x = 60 + col * 22;
-        const wave = cheering ? -Math.abs(Math.sin(now * 6 - col * 0.35)) * 8 : Math.sin(now * 1.6 + col * 0.4) * 0.7;
-        context.fillStyle = CROWD_COLORS[(col + row * 5) % CROWD_COLORS.length];
-        context.beginPath(); context.arc(x, 692 + row * 15 + wave, 4, 0, Math.PI * 2); context.fill();
+        const wavePos = wavePhase >= 0 ? wavePhase * 52 : -1;
+        const inWave = wavePos >= 0 && Math.abs(col - wavePos) < 4;
+        const wave = cheering ? -Math.abs(Math.sin(now * 6 - col * 0.35)) * 8
+          : inWave ? -6 : Math.sin(now * 1.6 + col * 0.4) * 0.7;
+        // Bottom stand: home colours on the left half, visitors on the right.
+        context.fillStyle = col < 26 ? leftBlock[(col + row * 5) % leftBlock.length] : rightBlock[(col + row * 5) % rightBlock.length];
+        context.beginPath(); context.arc(x, 692 + row * 15 + wave, 3.5, 0, Math.PI * 2); context.fill();
       }
     }
     // A couple of flags in the bottom stand.
@@ -288,24 +303,37 @@ export function createRenderer(canvas) {
         context.arc(p.x, p.y, PLAYER.radius + 4 + age * 46, 0, Math.PI * 2);
         context.stroke();
       }
+      // Run cycle: when a player is moving, his feet alternate and his
+      // shirt bobs a couple of pixels, so he reads as running instead of
+      // sliding like a token. Standing players stay still.
+      const runSpeed = Math.sqrt(p.vx * p.vx + p.vy * p.vy);
+      const runF = Math.min(1, runSpeed / 300);
+      const runPhase = (Date.now() / 1000) * 11 + i * 1.7;
+      const bob = Math.abs(Math.sin(runPhase)) * 2 * runF;
+      const footA = Math.sin(runPhase) * 4 * runF;
+      const footB = Math.sin(runPhase + Math.PI) * 4 * runF;
+      context.fillStyle = 'rgba(0,0,0,0.45)';
+      context.beginPath(); context.ellipse(p.x - 5, p.y + 13 + footA, 3.5, 2, 0, 0, Math.PI * 2); context.fill();
+      context.beginPath(); context.ellipse(p.x + 5, p.y + 13 + footB, 3.5, 2, 0, 0, Math.PI * 2); context.fill();
       // Shadow, shirt with a darker shorts half, white trim, number.
       context.fillStyle = 'rgba(0,0,0,0.25)';
       context.beginPath();
       context.ellipse(p.x + 3, p.y + 5, PLAYER.radius, PLAYER.radius * 0.55, 0, 0, Math.PI * 2);
       context.fill();
+      const cy = p.y - bob; // the shirt rides the bob; feet stay on the grass
       context.fillStyle = team.color;
       context.beginPath();
-      context.arc(p.x, p.y, PLAYER.radius, 0, Math.PI * 2);
+      context.arc(p.x, cy, PLAYER.radius, 0, Math.PI * 2);
       context.fill();
       context.fillStyle = team.dark;
       context.beginPath();
-      context.arc(p.x, p.y, PLAYER.radius, 0.15 * Math.PI, 0.85 * Math.PI);
+      context.arc(p.x, cy, PLAYER.radius, 0.15 * Math.PI, 0.85 * Math.PI);
       context.closePath();
       context.fill();
       context.strokeStyle = 'rgba(255,255,255,0.9)';
       context.lineWidth = 2;
       context.beginPath();
-      context.arc(p.x, p.y, PLAYER.radius, 0, Math.PI * 2);
+      context.arc(p.x, cy, PLAYER.radius, 0, Math.PI * 2);
       context.stroke();
       // Direction tick: a small arrowhead just outside the shirt, pointing
       // where the player is running. (A wide base angle here used to paint a
@@ -315,21 +343,31 @@ export function createRenderer(canvas) {
         const a = Math.atan2(p.vy, p.vx);
         context.fillStyle = '#ffffff';
         context.beginPath();
-        context.moveTo(p.x + Math.cos(a) * (PLAYER.radius + 8), p.y + Math.sin(a) * (PLAYER.radius + 8));
-        context.lineTo(p.x + Math.cos(a + 0.5) * (PLAYER.radius + 2), p.y + Math.sin(a + 0.5) * (PLAYER.radius + 2));
-        context.lineTo(p.x + Math.cos(a - 0.5) * (PLAYER.radius + 2), p.y + Math.sin(a - 0.5) * (PLAYER.radius + 2));
+        context.moveTo(p.x + Math.cos(a) * (PLAYER.radius + 8), cy + Math.sin(a) * (PLAYER.radius + 8));
+        context.lineTo(p.x + Math.cos(a + 0.5) * (PLAYER.radius + 2), cy + Math.sin(a + 0.5) * (PLAYER.radius + 2));
+        context.lineTo(p.x + Math.cos(a - 0.5) * (PLAYER.radius + 2), cy + Math.sin(a - 0.5) * (PLAYER.radius + 2));
         context.closePath();
         context.fill();
       }
-      text(String(p.number), p.x, p.y + 6, 17, '#ffffff', 'center', 'middle');
+      text(String(p.number), p.x, cy + 6, 17, '#ffffff', 'center', 'middle');
       // Role tag under the shirt — above it instead when the player is right
       // at the bottom edge, or the tag lands on the crowd in the stands.
-      const labelBelow = p.y + PLAYER.radius + 16 <= PITCH.y + PITCH.height - 4;
-      plain(ROLE_LABEL[p.role], p.x, labelBelow ? p.y + PLAYER.radius + 16 : p.y - PLAYER.radius - 32, 11, 'rgba(255,255,255,0.9)', 'center', 'middle');
+      // Skipped when another player is right on top of this one, or the
+      // two tags stack into one unreadable blob (FW over MF).
+      let crowded = false;
+      for (let j = 0; j < state.players.length; j += 1) {
+        if (j === i) continue;
+        const q = state.players[j];
+        if (Math.abs(q.x - p.x) < 26 && Math.abs(q.y - p.y) < 26) { crowded = true; break; }
+      }
+      if (!crowded) {
+        const labelBelow = p.y + PLAYER.radius + 16 <= PITCH.y + PITCH.height - 4;
+        plain(ROLE_LABEL[p.role], p.x, labelBelow ? p.y + PLAYER.radius + 16 : p.y - PLAYER.radius - 32, 11, 'rgba(255,255,255,0.9)', 'center', 'middle');
+      }
       if (p.role === 'gk') {
         context.fillStyle = PALETTE.gold;
         context.beginPath();
-        context.arc(p.x, p.y - PLAYER.radius - 6, 4, 0, Math.PI * 2);
+        context.arc(p.x, cy - PLAYER.radius - 6, 4, 0, Math.PI * 2);
         context.fill();
       }
     }
@@ -483,7 +521,7 @@ export function createRenderer(canvas) {
     // The banner pops in: it grows from 70% to full size in the first 0.3 s.
     const pop = t < 0.3 ? 0.7 + (t / 0.3) * 0.3 : 1;
     const w = 560;
-    const h = 172;
+    const h = 188;
     const x = (FIELD.width - w) / 2;
     const y = 200;
     context.save();
@@ -505,7 +543,7 @@ export function createRenderer(canvas) {
       plain(`Tembakan ${state.lastShot.speedKmh} km/jam  •  Jarak ${state.lastShot.distM} m`, FIELD.width / 2, y + 132, 18, PALETTE.gold, 'center', 'middle');
     }
     const next = state.lastScorer === 'red' ? state.opponent.full : 'Senja FC';
-    plain(`Kick-off berikutnya: ${next}`, FIELD.width / 2, y + 158, 16, 'rgba(255,255,255,0.85)', 'center', 'middle');
+    plain(`Kick-off berikutnya: ${next}`, FIELD.width / 2, y + 162, 16, 'rgba(255,255,255,0.85)', 'center', 'middle');
     context.restore();
   }
 
@@ -578,6 +616,16 @@ export function createRenderer(canvas) {
       }
     }
     drawScoreboard(state);
+    // Goal flash: a pulsing gold glow over the whole pitch while the
+    // celebration runs, like the floodlights flaring after a goal.
+    if (state.phase === 'goal' && screen === SCREEN_PLAY) {
+      const pulse = 0.10 + 0.06 * Math.sin(Date.now() / 160);
+      const flash = context.createRadialGradient(FIELD.width / 2, 360, 60, FIELD.width / 2, 360, 760);
+      flash.addColorStop(0, `rgba(242,201,76,${pulse})`);
+      flash.addColorStop(1, 'rgba(242,201,76,0)');
+      context.fillStyle = flash;
+      context.fillRect(0, 0, FIELD.width, FIELD.height);
+    }
     if (state.phase === 'goal' && screen === SCREEN_PLAY && !inReplay) drawGoalBanner(state);
     // Kick-off banner: a short pill under the scoreboard after every kick-off.
     if (screen === SCREEN_PLAY && state.phase === 'play' && state.kickoff && state.kickoff.timer > 0) {
@@ -596,14 +644,14 @@ export function createRenderer(canvas) {
         `Stadion: ${st.name}  •  Lawan: ${state.opponent.full}`,
         'Gerak: WASD / panah  •  Tembak: tahan Space = keras',
         'Umpan: X  •  Sprint: Shift  •  T: turnamen  •  L: penalti',
-        '1/2/3: ganti stadion (Senja / Malam / Hujan)',
+        '1/2/3: ganti stadion  •  F: tendangan bebas (5 percobaan)',
       ];
       if (state.tournament.enabled) {
         titleLines.push('BRACKET: Semifinal Senja vs Biru Malam  →  Final vs Kuning Petir');
         const semi = state.tournament.results.find((r) => r.round === 'semi');
         if (semi) titleLines.push(`Semifinal selesai: Senja ${semi.red} - ${semi.blue} Biru Malam`);
       }
-      drawPanel('SEPAK BOLA SENJA', titleLines, 'Tekan Space untuk mulai  •  T untuk turnamen  •  L untuk penalti', [
+      drawPanel('SEPAK BOLA SENJA', titleLines, 'Space: mulai  •  T: turnamen  •  L: penalti  •  F: bebas', [
         { label: 'SENJA FC', color: TEAMS.red.color },
         { label: state.opponent.full.toUpperCase(), color: state.opponent.color },
       ]);
@@ -648,16 +696,19 @@ export function createRenderer(canvas) {
     context.fillStyle = '#0b1524';
     context.fillRect(0, 0, canvas.width, canvas.height);
     context.setTransform(view.scale, 0, 0, view.scale, view.x, view.y);
-    // Stands with a crowd that jumps when a goal goes in.
+    // Stands with a crowd in team blocks — Senja's end on the left half,
+    // the visitors' on the right — that jumps when a goal goes in.
     context.fillStyle = '#13273a';
     context.fillRect(0, 90, FIELD.width, 170);
     const jump = cheering ? 8 : 0;
+    const penLeft = ['#e5484d', '#f4f7f5', '#e5484d', '#a92c30', '#f2c94c'];
+    const penRight = [opp.color, '#f4f7f5', opp.color, '#f2c94c', '#ffffff'];
     for (let i = 0; i < 700; i += 1) {
       const row = Math.floor(i / 70);
       const col = i % 70;
       const x = 20 + col * 18;
       const y = 110 + row * 16 + (cheering ? Math.sin((Date.now() / 90) + col * 0.9) * jump : 0);
-      context.fillStyle = CROWD_COLORS[i % CROWD_COLORS.length];
+      context.fillStyle = col < 35 ? penLeft[(row + col) % penLeft.length] : penRight[(row + col) % penRight.length];
       context.fillRect(x, y, 9, 9);
     }
     // Pitch.
@@ -801,5 +852,178 @@ export function createRenderer(canvas) {
     plain('A/D: arah  •  W/S: atas/bawah  •  Space: tembak  •  Esc: keluar', FIELD.width / 2, FIELD.height - 52, 15, 'rgba(255,255,255,0.65)', 'center', 'middle');
   }
 
-  return { draw, drawPenalty, resize };
+  /** Free-kick scene: ball on the spot, a three-man wall, keeper on the line. */
+  function drawFreeKick(fk) {
+    const opp = fk.opponent;
+    context.setTransform(1, 0, 0, 1, 0, 0);
+    context.fillStyle = '#0b1524';
+    context.fillRect(0, 0, canvas.width, canvas.height);
+    context.setTransform(view.scale, 0, 0, view.scale, view.x, view.y);
+    // Stands with a crowd in team blocks — Senja's end on the left half,
+    // the visitors' on the right.
+    context.fillStyle = '#13273a';
+    context.fillRect(0, 90, FIELD.width, 170);
+    const fkLeft = ['#e5484d', '#f4f7f5', '#e5484d', '#a92c30', '#f2c94c'];
+    const fkRight = [opp.color, '#f4f7f5', opp.color, '#f2c94c', '#ffffff'];
+    for (let i = 0; i < 700; i += 1) {
+      const row = Math.floor(i / 70);
+      const col = i % 70;
+      context.fillStyle = col < 35 ? fkLeft[(row + col) % fkLeft.length] : fkRight[(row + col) % fkRight.length];
+      context.fillRect(20 + col * 18, 110 + row * 16, 9, 9);
+    }
+    // Pitch.
+    const grad = context.createLinearGradient(0, 260, 0, FIELD.height);
+    grad.addColorStop(0, '#3d9950');
+    grad.addColorStop(1, '#2c7a3c');
+    context.fillStyle = grad;
+    context.fillRect(0, 260, FIELD.width, FIELD.height - 260);
+    for (let i = 0; i < 6; i += 1) {
+      context.fillStyle = i % 2 === 0 ? 'rgba(255,255,255,0.05)' : 'rgba(0,0,0,0.05)';
+      context.fillRect(0, 260 + i * 77, FIELD.width, 77);
+    }
+    // Penalty box lines and the spot.
+    context.strokeStyle = 'rgba(255,255,255,0.85)';
+    context.lineWidth = 3;
+    context.strokeRect(400, 260, 480, 130);
+    context.strokeRect(520, 260, 240, 60);
+    context.beginPath();
+    context.arc(640, 560, 60, Math.PI * 0.15, Math.PI * 0.85);
+    context.stroke();
+    // Goal: dark net, cross-hatch, posts.
+    context.fillStyle = '#123524';
+    context.fillRect(480, 150, 320, 90);
+    context.strokeStyle = 'rgba(255,255,255,0.35)';
+    context.lineWidth = 1;
+    for (let gx = 480; gx <= 800; gx += 16) {
+      context.beginPath(); context.moveTo(gx, 150); context.lineTo(gx, 240); context.stroke();
+    }
+    for (let gy = 150; gy <= 240; gy += 15) {
+      context.beginPath(); context.moveTo(480, gy); context.lineTo(800, gy); context.stroke();
+    }
+    context.fillStyle = '#ffffff';
+    context.fillRect(474, 144, 12, 102);
+    context.fillRect(794, 144, 12, 102);
+    context.fillRect(474, 144, 332, 12);
+    // The wall: three visitors shoulder to shoulder, jumping as the ball is struck.
+    const jump = fk.wallJump > 0 ? fk.wallJump * 14 : 0;
+    for (let w = 0; w < 3; w += 1) {
+      const wx = 580 + w * 60;
+      const wy = 400 - jump;
+      context.fillStyle = 'rgba(0,0,0,0.3)';
+      context.beginPath(); context.ellipse(wx + 2, wy + 16, 15, 5, 0, 0, Math.PI * 2); context.fill();
+      context.fillStyle = opp.color;
+      context.beginPath(); context.arc(wx, wy, 17, 0, Math.PI * 2); context.fill();
+      context.strokeStyle = '#ffffff';
+      context.lineWidth = 2;
+      context.stroke();
+      text(String(w + 2), wx, wy + 1, 13, '#ffffff', 'center', 'middle');
+    }
+    // Aim zones, shown while aiming.
+    if (fk.phase === 'aim') {
+      for (let z = 0; z < 5; z += 1) {
+        const zx = 510 + z * 60;
+        const zy = fk.aimHigh ? 165 : 220;
+        const active = z === fk.aimZone;
+        context.fillStyle = active ? PALETTE.gold : 'rgba(255,255,255,0.45)';
+        context.beginPath();
+        context.arc(zx, zy, active ? 11 : 7, 0, Math.PI * 2);
+        context.fill();
+        if (active) {
+          context.strokeStyle = '#ffffff';
+          context.lineWidth = 2;
+          context.beginPath();
+          context.arc(zx, zy, 16, 0, Math.PI * 2);
+          context.stroke();
+        }
+      }
+      context.strokeStyle = 'rgba(242,201,76,0.8)';
+      context.lineWidth = 2;
+      context.setLineDash([8, 8]);
+      context.beginPath();
+      context.moveTo(fk.ball.x, fk.ball.y);
+      context.lineTo(510 + fk.aimZone * 60, fk.aimHigh ? 165 : 220);
+      context.stroke();
+      context.setLineDash([]);
+      // Power gauge while Space is held.
+      if (fk.power > 0.05) {
+        context.fillStyle = 'rgba(0,0,0,0.65)';
+        context.fillRect(490, 470, 300, 16);
+        context.fillStyle = fk.power > 0.8 ? '#f87171' : fk.power < 0.45 ? '#f87171' : PALETTE.gold;
+        context.fillRect(490, 470, 300 * fk.power, 16);
+        context.strokeStyle = '#ffffff';
+        context.lineWidth = 1;
+        context.strokeRect(490, 470, 300, 16);
+        plain('POWER', 640, 462, 14, '#ffffff', 'center', 'middle');
+        // The sweet spot: gold band where the shot clears the wall and stays under the bar.
+        context.fillStyle = 'rgba(74,222,128,0.9)';
+        context.fillRect(490 + 300 * 0.45, 470, 300 * 0.5, 4);
+      }
+    }
+    // Shooter (red, number 9) behind the ball.
+    context.fillStyle = 'rgba(0,0,0,0.3)';
+    context.beginPath(); context.ellipse(642, 628, 16, 6, 0, 0, Math.PI * 2); context.fill();
+    context.fillStyle = TEAMS.red.color;
+    context.beginPath(); context.arc(640, 610, 16, 0, Math.PI * 2); context.fill();
+    context.strokeStyle = '#ffffff';
+    context.lineWidth = 2;
+    context.stroke();
+    text('9', 640, 611, 16, '#ffffff', 'center', 'middle');
+    // Keeper on the line.
+    const keeperY = 198;
+    context.fillStyle = 'rgba(0,0,0,0.3)';
+    context.beginPath(); context.ellipse(fk.keeperX + 2, keeperY + 16, 15, 5, 0, 0, Math.PI * 2); context.fill();
+    context.fillStyle = opp.color;
+    context.beginPath(); context.arc(fk.keeperX, keeperY, 17, 0, Math.PI * 2); context.fill();
+    context.strokeStyle = '#ffffff';
+    context.lineWidth = 2;
+    context.stroke();
+    text('GK', fk.keeperX, keeperY + 1, 13, '#ffffff', 'center', 'middle');
+    // Ball.
+    if (fk.ball.visible) {
+      context.fillStyle = 'rgba(0,0,0,0.3)';
+      context.beginPath(); context.ellipse(fk.ball.x + 2, fk.ball.y + 4, 9, 4, 0, 0, Math.PI * 2); context.fill();
+      context.fillStyle = PALETTE.ball;
+      context.beginPath(); context.arc(fk.ball.x, fk.ball.y, 9, 0, Math.PI * 2); context.fill();
+      context.strokeStyle = '#222';
+      context.lineWidth = 1.5;
+      context.stroke();
+    }
+    // Scoreboard strip.
+    context.fillStyle = 'rgba(8, 20, 13, 0.95)';
+    context.fillRect(0, 0, FIELD.width, 84);
+    context.fillStyle = TEAMS.red.color;
+    context.fillRect(360, 18, 150, 48);
+    text('SENJA', 435, 51, 24, '#ffffff', 'center', 'middle');
+    context.fillStyle = opp.color;
+    context.fillRect(770, 18, 150, 48);
+    text(opp.name, 845, 51, 24, '#ffffff', 'center', 'middle');
+    text(`${fk.goals}  /  5`, 640, 56, 44, '#ffffff', 'center', 'middle');
+    plain('TENDANGAN BEBAS', 100, 34, 22, PALETTE.gold, 'left', 'middle');
+    plain(`Percobaan ${fk.attempt} dari 5  •  ${fk.goals} gol`, 100, 62, 17, PALETTE.muted, 'left', 'middle');
+    // Result banner.
+    if (fk.phase === 'result') {
+      const scored = fk.lastResult.startsWith('GOOOL');
+      context.fillStyle = scored ? 'rgba(229,72,77,0.92)' : 'rgba(10,26,18,0.92)';
+      context.fillRect(340, 300, 600, 90);
+      context.strokeStyle = PALETTE.gold;
+      context.lineWidth = 3;
+      context.strokeRect(340, 300, 600, 90);
+      text(scored ? 'GOOOL!' : 'GAGAL!', 640, 335, 40, '#ffffff', 'center', 'middle');
+      plain(fk.lastResult, 640, 368, 19, '#ffffff', 'center', 'middle');
+    }
+    if (fk.phase === 'done') {
+      drawPanel('TENDANGAN BEBAS SELESAI', [
+        `Senja FC mencetak ${fk.goals} gol dari 5 tendangan bebas.`,
+        fk.rating,
+      ], 'Tekan R untuk coba lagi  •  Esc untuk kembali ke menu');
+      return;
+    }
+    // Bottom message pill.
+    context.fillStyle = 'rgba(0,0,0,0.88)';
+    context.fillRect(240, FIELD.height - 34, 800, 28);
+    plain(fk.message, FIELD.width / 2, FIELD.height - 15, 17, 'rgba(255,255,255,0.9)', 'center', 'middle');
+    plain('A/D: arah  •  W/S: atas/bawah  •  Tahan Space: power, lepas untuk menembak  •  Esc: keluar', FIELD.width / 2, FIELD.height - 52, 15, 'rgba(255,255,255,0.65)', 'center', 'middle');
+  }
+
+  return { draw, drawPenalty, drawFreeKick, resize };
 }

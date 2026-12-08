@@ -203,17 +203,35 @@ export function createWorld(random, options = {}) {
     const dx = tx - p.x;
     const dy = ty - p.y;
     const d = Math.sqrt(dx * dx + dy * dy);
-    if (d < 2) { p.vx = 0; p.vy = 0; return; }
-    p.vx = (dx / d) * speed;
-    p.vy = (dy / d) * speed;
+    if (d < 2) {
+      // Ease to a stop instead of freezing mid-stride.
+      const ease = Math.min(1, 10 * dt);
+      p.vx += (0 - p.vx) * ease;
+      p.vy += (0 - p.vy) * ease;
+      p.x = clamp(p.x + p.vx * dt, PITCH.x + PLAYER.radius, PITCH.x + PITCH.width - PLAYER.radius);
+      p.y = clamp(p.y + p.vy * dt, PITCH.y + PLAYER.radius, PITCH.y + PITCH.height - PLAYER.radius);
+      return;
+    }
+    // Smooth acceleration: ease toward the target velocity instead of
+    // snapping to it, so AI players run like players, not tokens sliding
+    // on rails (the human player already eased this way).
+    const tvx = (dx / d) * speed;
+    const tvy = (dy / d) * speed;
+    const ease = Math.min(1, 10 * dt);
+    p.vx += (tvx - p.vx) * ease;
+    p.vy += (tvy - p.vy) * ease;
     p.x = clamp(p.x + p.vx * dt, PITCH.x + PLAYER.radius, PITCH.x + PITCH.width - PLAYER.radius);
     p.y = clamp(p.y + p.vy * dt, PITCH.y + PLAYER.radius, PITCH.y + PITCH.height - PLAYER.radius);
   }
 
   function shoot(p, power) {
     const dir = TEAMS[p.team].attack;
-    // Aim for a corner of the mouth, where the keeper is not standing.
-    const goalY = random() < 0.5 ? GOAL.top + 18 : GOAL.bottom - 18;
+    // Aim for a corner of the mouth, where the keeper is not standing —
+    // with a small random spread, so a shot can actually go wide or over
+    // the bar instead of every shot in the game being on target.
+    let goalY = random() < 0.5 ? GOAL.top + 18 : GOAL.bottom - 18;
+    goalY += (random() * 2 - 1) * 30;
+    goalY = clamp(goalY, GOAL.top - 34, GOAL.bottom + 34);
     const dx = (dir > 0 ? PITCH.x + PITCH.width : PITCH.x) - ball.x;
     const dy = goalY - ball.y;
     const d = Math.sqrt(dx * dx + dy * dy) || 1;
@@ -251,7 +269,7 @@ export function createWorld(random, options = {}) {
       const near = Math.abs(ball.x - gx) < 550;
       // The keeper shades toward the ball but never covers the whole mouth:
       // he sits part-way between the ball's height and the middle.
-      const gy = near ? clamp(360 + (ball.y - 360) * 0.45, GOAL.top - 40, GOAL.bottom + 40) : 360;
+      const gy = near ? clamp(360 + (ball.y - 360) * 0.42, GOAL.top - 40, GOAL.bottom + 40) : 360;
       moveToward(p, gx, gy, p.speed * 0.8, dt);
       return 0;
     }
@@ -262,8 +280,8 @@ export function createWorld(random, options = {}) {
       // a shot from a corner can only run along the wall, never into the mouth.
       const goalX = TEAMS[p.team].attack > 0 ? PITCH.x + PITCH.width : PITCH.x;
       const goalDist = Math.abs(ball.x - goalX);
-      const inFront = Math.abs(ball.y - 360) < 210;
-      if (ballDist < 38 && p.shootCooldown <= 0 && goalDist < 980 && inFront) return shoot(p, BALL.aiShootSpeed);
+      const inFront = Math.abs(ball.y - 360) < 240;
+      if (ballDist < 38 && p.shootCooldown <= 0 && goalDist < 1050 && inFront) return shoot(p, BALL.aiShootSpeed);
       // Dribble: nudge the ball upfield toward the opponent's goal, and back
       // toward the middle when it is pinned near a corner.
       if (ballDist < 40 && p.dribbleCooldown <= 0) {

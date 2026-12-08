@@ -9,8 +9,9 @@ import { MATCH_LENGTH, STADIUM_KEYS, STEP } from './config.js';
 import { createRandom } from './random.js';
 import { createWorld, EVENT_END, EVENT_GOAL_BLUE, EVENT_GOAL_RED, EVENT_KICK, EVENT_PASS } from './world.js';
 import { ACTION_CONFIRM, ACTION_PASS, ACTION_PAUSE, ACTION_RESTART, ACTION_SHOOT, createInput } from './input.js';
-import { createRenderer, SCREEN_OVER, SCREEN_PAUSED, SCREEN_PENALTY, SCREEN_PLAY, SCREEN_TITLE } from './render.js';
+import { createRenderer, SCREEN_FREEKICK, SCREEN_OVER, SCREEN_PAUSED, SCREEN_PENALTY, SCREEN_PLAY, SCREEN_TITLE } from './render.js';
 import { createPenalty, PEN_END, PEN_GOAL_BLUE, PEN_GOAL_RED, PEN_KICK, PEN_SAVE } from './penalty.js';
+import { createFreeKick, FK_BLOCK, FK_END, FK_GOAL, FK_KICK, FK_SAVE } from './freekick.js';
 import { stageShot } from './shots.js';
 
 const MAX_FRAME = 0.25;
@@ -138,6 +139,7 @@ function runGame() {
   let last = performance.now();
   let tournamentMode = tournamentParam;
   let penalty = null;
+  let freekick = null;
 
   function announce(message) {
     status.textContent = message;
@@ -147,6 +149,12 @@ function runGame() {
     penalty = createPenalty(createRandom(Math.floor(Math.random() * 4294967296)), world.state.opponent);
     screen = SCREEN_PENALTY;
     announce('Adu penalti. Senja FC menembak duluan.');
+  }
+
+  function startFreeKick() {
+    freekick = createFreeKick(createRandom(Math.floor(Math.random() * 4294967296)), world.state.opponent);
+    screen = SCREEN_FREEKICK;
+    announce('Tendangan bebas. Arahkan, tahan Space untuk power, lepas untuk menembak.');
   }
 
   function startGame() {
@@ -184,15 +192,21 @@ function runGame() {
   }
 
   // Title-screen picks: T toggles the tournament, L opens the shootout,
-  // 1/2/3 pick the stadium.
+  // F opens the free-kick mode, 1/2/3 pick the stadium.
   window.addEventListener('keydown', (event) => {
     if (screen !== SCREEN_TITLE || event.repeat) return;
     if (event.code === 'KeyT') {
       tournamentMode = !tournamentMode;
       world.state.tournament.enabled = tournamentMode;
+      // The tournament always opens against Biru Malam in the semifinal,
+      // so the title chip must match the bracket — not whatever opponent
+      // was picked for a single match before pressing T.
+      if (tournamentMode) world.setOptions({ opponent: 0 });
       announce(tournamentMode ? 'Mode turnamen 4 tim.' : 'Mode pertandingan tunggal.');
     } else if (event.code === 'KeyL') {
       startPenalty();
+    } else if (event.code === 'KeyF') {
+      startFreeKick();
     } else if (event.code === 'Digit1' || event.code === 'Digit2' || event.code === 'Digit3') {
       const idx = Number(event.code.slice(-1)) - 1;
       world.setOptions({ stadium: STADIUM_KEYS[idx] });
@@ -217,6 +231,11 @@ function runGame() {
       announce('Sepak Bola Senja. Press Space or click to start.');
     } else if (screen === SCREEN_PENALTY && (actions & ACTION_RESTART)) {
       startPenalty();
+    } else if (screen === SCREEN_FREEKICK && (actions & ACTION_PAUSE)) {
+      screen = SCREEN_TITLE;
+      announce('Sepak Bola Senja. Press Space or click to start.');
+    } else if (screen === SCREEN_FREEKICK && (actions & ACTION_RESTART)) {
+      startFreeKick();
     }
     return actions;
   }
@@ -268,10 +287,39 @@ function runGame() {
         }
         accumulator -= STEP;
       }
+    } else if (screen === SCREEN_FREEKICK && freekick) {
+      const dir = input.direction();
+      // Power for the shot: the charged power of the Space release, or the
+      // live charge while Space is still held (for the gauge).
+      const shooting = Boolean(actions & ACTION_SHOOT);
+      const fkPower = shooting
+        ? Math.max(0, Math.min(1, (input.shootPower() - 620) / 380))
+        : input.charge();
+      while (accumulator >= STEP) {
+        const events = freekick.step(STEP, {
+          dx: dir.dx,
+          up: dir.dy < 0,
+          down: dir.dy > 0,
+          shoot: shooting,
+          power: fkPower,
+        });
+        if (events & FK_KICK) kickSound();
+        if (events & (FK_SAVE | FK_BLOCK)) saveSound();
+        if (events & FK_GOAL) {
+          goalSound();
+          announce(freekick.state.lastResult);
+        }
+        if (events & FK_END) {
+          whistleSound();
+          announce(freekick.state.message);
+        }
+        accumulator -= STEP;
+      }
     } else {
       accumulator = 0;
     }
     if (screen === SCREEN_PENALTY && penalty) renderer.drawPenalty(penalty.state);
+    else if (screen === SCREEN_FREEKICK && freekick) renderer.drawFreeKick(freekick.state);
     else renderer.draw(world.state, screen);
   }
 
