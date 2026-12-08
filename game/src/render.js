@@ -255,10 +255,11 @@ export function createRenderer(canvas) {
       context.arc(side === 0 ? PITCH.x + 130 : PITCH.x + PITCH.width - 130, PITCH.y + PITCH.height / 2, 4, 0, Math.PI * 2);
       context.fill();
     }
-    // Goals: white posts with a cross-hatched net, sticking out of the pitch.
+    // Goals: a dark net first, so the crowd and ad boards behind it cannot
+    // show through the cross-hatch, then white posts with a net.
     for (const side of [0, 1]) {
       const gx = side === 0 ? PITCH.x - GOAL.depth : PITCH.x + PITCH.width;
-      context.fillStyle = 'rgba(255,255,255,0.16)';
+      context.fillStyle = '#123524';
       context.fillRect(gx, GOAL.top, GOAL.depth, GOAL.bottom - GOAL.top);
       context.strokeStyle = '#ffffff';
       context.lineWidth = 4;
@@ -284,7 +285,15 @@ export function createRenderer(canvas) {
 
   function drawPlayers(state, screen) {
     const controlled = state.players[state.controlled];
+    // Draw the controlled player last, on top of everyone else: when he is
+    // shoulder to shoulder with an opponent, the ring and stamina bar must
+    // not look like they belong to the opponent hiding him.
+    const order = [];
     for (let i = 0; i < state.players.length; i += 1) {
+      if (state.players[i] !== controlled) order.push(i);
+    }
+    if (controlled) order.push(state.controlled);
+    for (const i of order) {
       const p = state.players[i];
       const team = p.team === 'red' ? TEAMS.red : state.opponent;
       // Ring under the player the human controls.
@@ -342,13 +351,25 @@ export function createRenderer(canvas) {
       context.ellipse(p.x + 3, p.y + 5, PLAYER.radius, PLAYER.radius * 0.55, 0, 0, Math.PI * 2);
       context.fill();
       const cy = p.y - bob; // the shirt rides the bob; feet stay on the grass
-      context.fillStyle = team.color;
+      // Keepers wear a bright yellow shirt, like a broadcast match — the old
+      // gold dot above a team-coloured shirt was easy to miss in a crowd.
+      const shirt = p.role === 'gk' ? '#facc15' : team.color;
+      const shirtDark = p.role === 'gk' ? '#713f12' : team.dark;
+      const numberColor = p.role === 'gk' ? '#713f12' : '#ffffff';
+      context.fillStyle = shirt;
       context.beginPath();
       context.arc(p.x, cy, PLAYER.radius, 0, Math.PI * 2);
       context.fill();
-      context.fillStyle = team.dark;
+      context.fillStyle = shirtDark;
       context.beginPath();
       context.arc(p.x, cy, PLAYER.radius, 0.15 * Math.PI, 0.85 * Math.PI);
+      context.closePath();
+      context.fill();
+      // A soft highlight on the top of the shirt, so the kit reads as a
+      // rounded body instead of a flat coloured disc.
+      context.fillStyle = 'rgba(255,255,255,0.16)';
+      context.beginPath();
+      context.arc(p.x, cy, PLAYER.radius - 3, Math.PI * 1.15, Math.PI * 1.85);
       context.closePath();
       context.fill();
       context.strokeStyle = 'rgba(255,255,255,0.9)';
@@ -370,7 +391,7 @@ export function createRenderer(canvas) {
         context.closePath();
         context.fill();
       }
-      text(String(p.number), p.x, cy + 6, 17, '#ffffff', 'center', 'middle');
+      text(String(p.number), p.x, cy + 6, 17, numberColor, 'center', 'middle');
       // Role tag under the shirt — above it instead when the player is right
       // at the bottom edge, or the tag lands on the crowd in the stands.
       // Skipped when another player is right on top of this one, or the
@@ -384,12 +405,6 @@ export function createRenderer(canvas) {
       if (!crowded) {
         const labelBelow = p.y + PLAYER.radius + 16 <= PITCH.y + PITCH.height - 4;
         plain(ROLE_LABEL[p.role], p.x, labelBelow ? p.y + PLAYER.radius + 16 : p.y - PLAYER.radius - 32, 11, 'rgba(255,255,255,0.9)', 'center', 'middle');
-      }
-      if (p.role === 'gk') {
-        context.fillStyle = PALETTE.gold;
-        context.beginPath();
-        context.arc(p.x, cy - PLAYER.radius - 6, 4, 0, Math.PI * 2);
-        context.fill();
       }
     }
   }
@@ -447,7 +462,7 @@ export function createRenderer(canvas) {
     }
   }
 
-  function drawScoreboard(state) {
+  function drawScoreboard(state, screen) {
     const opp = state.opponent;
     // Dark strip across the top.
     context.fillStyle = 'rgba(8, 20, 13, 0.95)';
@@ -461,16 +476,23 @@ export function createRenderer(canvas) {
     text(opp.name, 845, 51, 24, '#ffffff', 'center', 'middle');
     // Score in the middle.
     text(`${state.score.red}  -  ${state.score.blue}`, 640, 56, 44, '#ffffff', 'center', 'middle');
-    // Clock and half, with a broadcast-style pulsing LIVE dot beside the half.
-    const half = state.elapsed < MATCH_LENGTH / 2 ? '1st HALF' : '2nd HALF';
+    // Clock and half, with a broadcast-style pulsing LIVE dot beside the half —
+    // only while a match is actually being played. Before kick-off the strip
+    // says KICK-OFF, at full time it says FULL TIME, and the dot is gone.
+    let half;
+    if (screen === SCREEN_TITLE) half = 'KICK-OFF';
+    else if (screen === SCREEN_OVER || state.phase === 'end') half = 'FULL TIME';
+    else half = state.elapsed < MATCH_LENGTH / 2 ? '1st HALF' : '2nd HALF';
     text(clockText(state.elapsed), 1180, 34, 30, '#ffffff', 'right', 'middle');
     plain(half, 1100, 62, 17, PALETTE.muted, 'right', 'middle');
-    const livePulse = 0.55 + 0.45 * Math.sin(Date.now() / 300);
-    context.fillStyle = `rgba(229,72,77,${livePulse})`;
-    context.beginPath();
-    context.arc(1118, 62, 5, 0, Math.PI * 2);
-    context.fill();
-    plain('LIVE', 1128, 62, 16, '#ffffff', 'left', 'middle');
+    if (screen === SCREEN_PLAY && state.phase !== 'end') {
+      const livePulse = 0.55 + 0.45 * Math.sin(Date.now() / 300);
+      context.fillStyle = `rgba(229,72,77,${livePulse})`;
+      context.beginPath();
+      context.arc(1118, 62, 5, 0, Math.PI * 2);
+      context.fill();
+      plain('LIVE', 1128, 62, 16, '#ffffff', 'left', 'middle');
+    }
     plain('SEPAK BOLA SENJA', 100, 34, 22, PALETTE.gold, 'left', 'middle');
     const mode = state.tournament.enabled
       ? (state.tournament.round === 'final' ? 'Turnamen — FINAL' : state.tournament.round === 'done' ? 'Turnamen' : 'Turnamen — SEMIFINAL')
@@ -645,7 +667,7 @@ export function createRenderer(canvas) {
         context.beginPath(); context.moveTo(x, y); context.lineTo(x - 8, y + 18); context.stroke();
       }
     }
-    drawScoreboard(state);
+    drawScoreboard(state, screen);
     // Goal flash: a pulsing gold glow over the whole pitch while the
     // celebration runs, like the floodlights flaring after a goal.
     if (state.phase === 'goal' && screen === SCREEN_PLAY) {

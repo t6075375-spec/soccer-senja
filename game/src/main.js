@@ -271,7 +271,9 @@ function runGame() {
     else if (screen === SCREEN_PLAY && (actions & ACTION_PAUSE)) {
       screen = SCREEN_PAUSED;
       announce('Paused.');
-    } else if (screen === SCREEN_PAUSED && (actions & (ACTION_PAUSE | ACTION_CONFIRM))) {
+    } else if (screen === SCREEN_PAUSED && (actions & (ACTION_PAUSE | ACTION_CONFIRM | ACTION_SHOOT))) {
+      // Space resumes too: it starts the game on the title and restarts it at
+      // full time, so it must not be dead on the pause screen.
       screen = SCREEN_PLAY;
       announce('Playing.');
     } else if (screen === SCREEN_PLAY && (actions & ACTION_RESTART)) {
