@@ -12,8 +12,9 @@ export const STEP = 1 / 60;
 
 /** A full match lasts 90 real seconds, shown as 90 match minutes. */
 export const MATCH_LENGTH = 90;
-/** Seconds the goal celebration lasts before the next kick-off. */
-export const GOAL_PAUSE = 2.5;
+/** Seconds the goal celebration lasts before the next kick-off: the banner
+ * shows first, then a slow-motion replay of the goal. */
+export const GOAL_PAUSE = 4.0;
 
 export const PLAYER = { radius: 16, speed: 300, aiSpeed: 245, gkSpeed: 260 };
 export const BALL = { radius: 9, maxSpeed: 950, shootSpeed: 820, aiShootSpeed: 850 };

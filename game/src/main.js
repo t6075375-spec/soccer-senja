@@ -7,9 +7,10 @@
 // ?stadium=senja|malam|hujan, ?opponent=0..3 and ?tournament=1 pick the opening setup.
 import { MATCH_LENGTH, STADIUM_KEYS, STEP } from './config.js';
 import { createRandom } from './random.js';
-import { createWorld, EVENT_END, EVENT_GOAL_BLUE, EVENT_GOAL_RED, EVENT_KICK } from './world.js';
+import { createWorld, EVENT_END, EVENT_GOAL_BLUE, EVENT_GOAL_RED, EVENT_KICK, EVENT_PASS } from './world.js';
 import { ACTION_CONFIRM, ACTION_PASS, ACTION_PAUSE, ACTION_RESTART, ACTION_SHOOT, createInput } from './input.js';
-import { createRenderer, SCREEN_OVER, SCREEN_PAUSED, SCREEN_PLAY, SCREEN_TITLE } from './render.js';
+import { createRenderer, SCREEN_OVER, SCREEN_PAUSED, SCREEN_PENALTY, SCREEN_PLAY, SCREEN_TITLE } from './render.js';
+import { createPenalty, PEN_END, PEN_GOAL_BLUE, PEN_GOAL_RED, PEN_KICK, PEN_SAVE } from './penalty.js';
 import { stageShot } from './shots.js';
 
 const MAX_FRAME = 0.25;
@@ -30,10 +31,11 @@ const renderer = createRenderer(canvas);
 renderer.resize();
 window.addEventListener('resize', () => renderer.resize());
 
-// Small WebAudio beeps: a low thump for a kick, a rising chirp for a goal, a whistle
-// for full time. No sound files, no network.
+// Small WebAudio sounds, each one different: a low thump for a kick (pitch varies
+// with the shot), a short blip for a pass, a rising chirp plus a crowd roar for a
+// goal, and a two-tone whistle for full time. No sound files, no network.
 let audio = null;
-function beep(freq, dur, type, when) {
+function beep(freq, dur, type, when, vol) {
   try {
     if (!audio) audio = new (window.AudioContext || window.webkitAudioContext)();
     if (audio.state === 'suspended') audio.resume();
@@ -42,7 +44,7 @@ function beep(freq, dur, type, when) {
     const gain = audio.createGain();
     osc.type = type || 'sine';
     osc.frequency.setValueAtTime(freq, t);
-    gain.gain.setValueAtTime(0.12, t);
+    gain.gain.setValueAtTime(vol || 0.12, t);
     gain.gain.exponentialRampToValueAtTime(0.001, t + dur);
     osc.connect(gain);
     gain.connect(audio.destination);
@@ -52,11 +54,72 @@ function beep(freq, dur, type, when) {
     // Sound is garnish: a browser without audio still plays the game.
   }
 }
-function goalSound() { beep(523, 0.18, 'triangle', 0); beep(659, 0.18, 'triangle', 0.16); beep(784, 0.35, 'triangle', 0.32); }
-function kickSound() { beep(160, 0.08, 'square', 0); }
-function whistleSound() { beep(2200, 0.25, 'square', 0); beep(2200, 0.4, 'square', 0.3); }
+function crowdCheer() {
+  try {
+    if (!audio) audio = new (window.AudioContext || window.webkitAudioContext)();
+    if (audio.state === 'suspended') audio.resume();
+    const dur = 1.4;
+    const buffer = audio.createBuffer(1, Math.floor(audio.sampleRate * dur), audio.sampleRate);
+    const data = buffer.getChannelData(0);
+    for (let i = 0; i < data.length; i += 1) {
+      const env = Math.min(1, i / (audio.sampleRate * 0.15)) * (1 - i / data.length);
+      data[i] = (Math.random() * 2 - 1) * 0.25 * env;
+    }
+    const src = audio.createBufferSource();
+    src.buffer = buffer;
+    const gain = audio.createGain();
+    gain.gain.setValueAtTime(0.5, audio.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.001, audio.currentTime + dur);
+    src.connect(gain);
+    gain.connect(audio.destination);
+    src.start();
+  } catch {
+    // No audio, no problem.
+  }
+}
+function goalSound() {
+  beep(523, 0.18, 'triangle', 0);
+  beep(659, 0.18, 'triangle', 0.16);
+  beep(784, 0.35, 'triangle', 0.32);
+  beep(1047, 0.3, 'triangle', 0.45, 0.08);
+  crowdCheer();
+}
+function kickSound() { beep(140 + Math.random() * 70, 0.09, 'square', 0, 0.14); }
+function passSound() { beep(880, 0.06, 'sine', 0, 0.08); }
+function whistleSound() {
+  beep(2200, 0.25, 'square', 0, 0.1);
+  beep(2200, 0.4, 'square', 0.3, 0.1);
+  beep(1760, 0.5, 'square', 0.75, 0.08);
+}
+function saveSound() {
+  // A save: a low thud, then the crowd gasps (a short noise burst).
+  beep(300, 0.15, 'square', 0, 0.14);
+  beep(220, 0.2, 'square', 0.12, 0.1);
+}
 
 function runShot(name) {
+  if (name === 'penalty') {
+    // Stage the shootout mid-aim, so the screenshot shows the aim zones,
+    // the dashed aim line, the keeper on the line and the scoreboard.
+    const pen = createPenalty(createRandom(seed), world.state.opponent);
+    pen.state.aimZone = 4;
+    pen.state.aimHigh = true;
+    pen.state.redScore = 2;
+    pen.state.blueScore = 1;
+    pen.state.kicksRed = 3;
+    pen.state.kicksBlue = 3;
+    pen.state.round = 3;
+    pen.state.message = 'Tendangan 3 dari 5 — arahkan dengan A/D, Space untuk menembak.';
+    let painted = 0;
+    function paintPen() {
+      renderer.drawPenalty(pen.state);
+      painted += 1;
+      if (painted < 2) requestAnimationFrame(paintPen);
+      else window.__shotReady = true;
+    }
+    requestAnimationFrame(paintPen);
+    return;
+  }
   const scene = stageShot(name, world);
   let painted = 0;
   function paint() {
@@ -74,14 +137,24 @@ function runGame() {
   let accumulator = 0;
   let last = performance.now();
   let tournamentMode = tournamentParam;
+  let penalty = null;
 
   function announce(message) {
     status.textContent = message;
   }
 
+  function startPenalty() {
+    penalty = createPenalty(createRandom(Math.floor(Math.random() * 4294967296)), world.state.opponent);
+    screen = SCREEN_PENALTY;
+    announce('Adu penalti. Senja FC menembak duluan.');
+  }
+
   function startGame() {
     if (tournamentMode) world.startTournament();
-    else world.resetMatch(world.state.opponentIndex);
+    else {
+      world.state.finalBoost = false; // a single match is never a boosted final
+      world.resetMatch(world.state.opponentIndex);
+    }
     accumulator = 0;
     screen = SCREEN_PLAY;
     announce(`Kick-off. Senja FC versus ${world.state.opponent.full}.`);
@@ -110,13 +183,16 @@ function runGame() {
     announce(`Full time. Senja FC ${s.red}, ${world.state.opponent.full} ${s.blue}.`);
   }
 
-  // Title-screen picks: T toggles the tournament, 1/2/3 pick the stadium.
+  // Title-screen picks: T toggles the tournament, L opens the shootout,
+  // 1/2/3 pick the stadium.
   window.addEventListener('keydown', (event) => {
     if (screen !== SCREEN_TITLE || event.repeat) return;
     if (event.code === 'KeyT') {
       tournamentMode = !tournamentMode;
       world.state.tournament.enabled = tournamentMode;
       announce(tournamentMode ? 'Mode turnamen 4 tim.' : 'Mode pertandingan tunggal.');
+    } else if (event.code === 'KeyL') {
+      startPenalty();
     } else if (event.code === 'Digit1' || event.code === 'Digit2' || event.code === 'Digit3') {
       const idx = Number(event.code.slice(-1)) - 1;
       world.setOptions({ stadium: STADIUM_KEYS[idx] });
@@ -136,6 +212,11 @@ function runGame() {
       announce('Playing.');
     } else if (screen === SCREEN_PLAY && (actions & ACTION_RESTART)) {
       startGame();
+    } else if (screen === SCREEN_PENALTY && (actions & ACTION_PAUSE)) {
+      screen = SCREEN_TITLE;
+      announce('Sepak Bola Senja. Press Space or click to start.');
+    } else if (screen === SCREEN_PENALTY && (actions & ACTION_RESTART)) {
+      startPenalty();
     }
     return actions;
   }
@@ -150,9 +231,12 @@ function runGame() {
       const shoot = Boolean(actions & ACTION_SHOOT);
       const pass = Boolean(actions & ACTION_PASS);
       const sprint = input.sprint();
+      const shootPower = input.shootPower();
+      world.state.shotCharge = input.charge();
       while (accumulator >= STEP) {
-        const events = world.step(STEP, { dx: dir.dx, dy: dir.dy, shoot, pass, sprint });
+        const events = world.step(STEP, { dx: dir.dx, dy: dir.dy, shoot, pass, sprint, shootPower });
         if (events & EVENT_KICK) kickSound();
+        if (events & EVENT_PASS) passSound();
         if (events & (EVENT_GOAL_RED | EVENT_GOAL_BLUE)) {
           goalSound();
           const s = world.state.score;
@@ -163,10 +247,32 @@ function runGame() {
         if (world.state.phase === 'goal') { accumulator = 0; break; }
       }
       if (world.state.phase === 'end' && screen !== SCREEN_OVER) endGame();
+    } else if (screen === SCREEN_PENALTY && penalty) {
+      const dir = input.direction();
+      while (accumulator >= STEP) {
+        const events = penalty.step(STEP, {
+          dx: dir.dx,
+          up: dir.dy < 0,
+          down: dir.dy > 0,
+          shoot: Boolean(actions & ACTION_SHOOT),
+        });
+        if (events & PEN_KICK) kickSound();
+        if (events & PEN_SAVE) saveSound();
+        if (events & (PEN_GOAL_RED | PEN_GOAL_BLUE)) {
+          goalSound();
+          announce(penalty.state.lastResult);
+        }
+        if (events & PEN_END) {
+          whistleSound();
+          announce(penalty.state.message);
+        }
+        accumulator -= STEP;
+      }
     } else {
       accumulator = 0;
     }
-    renderer.draw(world.state, screen);
+    if (screen === SCREEN_PENALTY && penalty) renderer.drawPenalty(penalty.state);
+    else renderer.draw(world.state, screen);
   }
 
   document.addEventListener('visibilitychange', () => {

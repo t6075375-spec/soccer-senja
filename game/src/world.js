@@ -10,6 +10,7 @@ export const EVENT_GOAL_RED = 1;
 export const EVENT_GOAL_BLUE = 2;
 export const EVENT_END = 4;
 export const EVENT_KICK = 8;
+export const EVENT_PASS = 16;
 
 function clamp(value, min, max) {
   return value < min ? min : value > max ? max : value;
@@ -47,7 +48,17 @@ export function createWorld(random, options = {}) {
     stadium: options.stadium || 'senja',
     opponentIndex: options.opponent ?? 0,
     opponent: OPPONENTS[options.opponent ?? 0],
-    stats: { shots: 0, passes: 0, goals: 0 },
+    stats: { shots: 0, passes: 0, goals: 0, shotsOnTarget: 0, possessionRed: 0, possessionBlue: 0 },
+    lastKick: { player: -1, at: -1 },
+    kickGrace: 0, // steps left in which the ball ignores player collisions
+    lastShot: null, // { speedKmh, distM } of the goal just scored, for the replay
+    lastShotInfo: null, // { x, y, power } recorded when a shot is taken
+    kickoff: { team: 'red', timer: 0 },
+    finalBoost: false,
+    controlCooldown: 0,
+    shotCharge: 0, // 0..1 while the human holds Space to charge a shot
+    replay: [], // snapshots of ball + players every 0.1 s, last ~4 s, for the replay
+    replayTimer: 0,
     champion: false,
     tournament: {
       enabled: Boolean(options.tournament),
@@ -58,12 +69,15 @@ export function createWorld(random, options = {}) {
     },
   };
 
-  /** Apply an opponent/stadium choice and re-tune the blue team's speed. */
+  /** Apply an opponent/stadium choice and re-tune the blue team's speed.
+   * In a tournament final the opponent gets one more boost, so the final
+   * genuinely feels harder than the semifinal. */
   function applyOpponent() {
     state.opponent = OPPONENTS[state.opponentIndex];
+    const boost = state.finalBoost ? 1.08 : 1;
     for (const p of players) {
       if (p.team !== 'blue') continue;
-      p.speed = ROLE_SPEED[p.role] * state.opponent.skill;
+      p.speed = ROLE_SPEED[p.role] * state.opponent.skill * boost;
     }
   }
   applyOpponent();
@@ -94,6 +108,8 @@ export function createWorld(random, options = {}) {
     const fw = players.find((p) => p.team === kickoffTeam && p.role === 'fw');
     if (fw) { fw.x = 600; fw.y = 360; }
     state.controlled = players.indexOf(players.find((p) => p.team === 'red' && p.role === 'fw'));
+    // A tidy kick-off: the next kick-off is announced for a moment.
+    state.kickoff = { team: kickoffTeam, timer: 1.4 };
   }
 
   function reset() {
@@ -105,7 +121,14 @@ export function createWorld(random, options = {}) {
     state.lastScorer = null;
     state.goalMessage = '';
     state.kickTimer = 0;
-    state.stats = { shots: 0, passes: 0, goals: 0 };
+    state.stats = { shots: 0, passes: 0, goals: 0, shotsOnTarget: 0, possessionRed: 0, possessionBlue: 0 };
+    state.lastKick = { player: -1, at: -1 };
+    state.lastShot = null;
+    state.lastShotInfo = null;
+    state.replay = [];
+    state.replayTimer = 0;
+    // NOTE: finalBoost is NOT cleared here — resetMatch() runs right after a
+    // semifinal win, and clearing it would erase the final's extra difficulty.
     state.champion = false;
     for (const p of players) p.stamina = 100;
     resetPositions('red');
@@ -126,6 +149,7 @@ export function createWorld(random, options = {}) {
     state.tournament.round = 'semi';
     state.tournament.match = 0;
     state.tournament.results = [];
+    state.finalBoost = false;
     resetMatch(state.tournament.opponents[0]);
   }
 
@@ -144,6 +168,7 @@ export function createWorld(random, options = {}) {
     if (state.tournament.round === 'semi') {
       state.tournament.round = 'final';
       state.tournament.match = 1;
+      state.finalBoost = true;
       return 'advance';
     }
     state.tournament.round = 'done';
@@ -195,6 +220,24 @@ export function createWorld(random, options = {}) {
     ball.vx = (dx / d) * power;
     ball.vy = (dy / d) * power;
     p.shootCooldown = 0.9;
+    // Two steps of collision grace: the ball is still overlapping the
+    // shooter's body in the step the kick is taken, and without this the
+    // collision pass would overwrite the shot's speed with a small nudge —
+    // every shot in the game used to leave the foot weak.
+    state.kickGrace = 2;
+    // Remember who kicked, for the kick pulse the renderer draws.
+    state.lastKick = { player: players.indexOf(p), at: state.elapsed };
+    state.lastShotInfo = { x: ball.x, y: ball.y, power };
+    // Count every Senja shot here — the human branch and the AI both shoot
+    // through this function, so counting anywhere else misses the AI's shots
+    // and the end screen could show more on-target shots than total shots.
+    if (p.team === 'red') state.stats.shots += 1;
+    // A shot on target is one whose line would cross the goal line inside
+    // the mouth (Senja's shots only — the end screen shows Senja's stats).
+    if (p.team === 'red' && dx !== 0) {
+      const yAtLine = ball.y + (dy / dx) * ((dir > 0 ? PITCH.x + PITCH.width : PITCH.x) - ball.x);
+      if (yAtLine > GOAL.top && yAtLine < GOAL.bottom) state.stats.shotsOnTarget += 1;
+    }
     return EVENT_KICK;
   }
 
@@ -300,6 +343,30 @@ export function createWorld(random, options = {}) {
       state.phase = 'end';
       return EVENT_END;
     }
+    if (state.kickoff.timer > 0) state.kickoff.timer -= dt;
+    // Possession: the team whose nearest player is closest to the ball owns it.
+    {
+      let redD = Infinity;
+      let blueD = Infinity;
+      for (const p of players) {
+        const d = dist(p.x, p.y, ball.x, ball.y);
+        if (p.team === 'red' && d < redD) redD = d;
+        if (p.team === 'blue' && d < blueD) blueD = d;
+      }
+      if (redD <= blueD) state.stats.possessionRed += dt;
+      else state.stats.possessionBlue += dt;
+    }
+    // Replay recorder: a snapshot every 0.1 s, keeping the last ~4 s, so the
+    // goal celebration can replay the goal in slow motion.
+    state.replayTimer += dt;
+    if (state.replayTimer >= 0.1) {
+      state.replayTimer = 0;
+      state.replay.push({
+        ball: { x: ball.x, y: ball.y, vx: ball.vx, vy: ball.vy },
+        players: players.map((p) => ({ x: p.x, y: p.y, vx: p.vx, vy: p.vy, team: p.team, role: p.role, number: p.number, stamina: p.stamina })),
+      });
+      if (state.replay.length > 40) state.replay.shift();
+    }
 
     // The human's player, or the autopilot when staging a screenshot.
     const controlled = players[state.controlled];
@@ -315,8 +382,13 @@ export function createWorld(random, options = {}) {
       const speed = controlled.speed * (sprinting ? 1.35 : 1);
       const len = Math.sqrt(input.dx * input.dx + input.dy * input.dy) || 1;
       const moving = input.dx !== 0 || input.dy !== 0;
-      controlled.vx = moving ? (input.dx / len) * speed : 0;
-      controlled.vy = moving ? (input.dy / len) * speed : 0;
+      // Smooth acceleration: ease toward the target velocity instead of
+      // snapping to it, so the run feels fluid like a broadcast football game.
+      const targetVx = moving ? (input.dx / len) * speed : 0;
+      const targetVy = moving ? (input.dy / len) * speed : 0;
+      const ease = Math.min(1, 14 * dt);
+      controlled.vx += (targetVx - controlled.vx) * ease;
+      controlled.vy += (targetVy - controlled.vy) * ease;
       controlled.x = clamp(controlled.x + controlled.vx * dt, PITCH.x + PLAYER.radius, PITCH.x + PITCH.width - PLAYER.radius);
       controlled.y = clamp(controlled.y + controlled.vy * dt, PITCH.y + PLAYER.radius, PITCH.y + PITCH.height - PLAYER.radius);
       const nearBall = dist(controlled.x, controlled.y, ball.x, ball.y) < 46;
@@ -337,11 +409,12 @@ export function createWorld(random, options = {}) {
           ball.vy = (dy / d) * 560;
           controlled.passCooldown = 0.6;
           state.stats.passes += 1;
-          events |= EVENT_KICK;
+          events |= EVENT_PASS;
         }
       } else if (input.shoot && controlled.shootCooldown <= 0 && nearBall) {
-        state.stats.shots += 1;
-        events |= shoot(controlled, BALL.shootSpeed);
+        // A charged shot (hold Space) hits harder than a quick tap.
+        // (The shot itself is counted inside shoot().)
+        events |= shoot(controlled, input.shootPower || BALL.shootSpeed);
       }
     }
 
@@ -351,26 +424,44 @@ export function createWorld(random, options = {}) {
       events |= aiAct(p, dt);
     }
 
-    // Ball meets players, then moves.
-    for (const p of players) collideBall(p);
+    // Ball meets players, then moves. A shot gets two steps of collision
+    // grace (set in shoot()), so the kick leaves the foot at full power.
+    if (state.kickGrace > 0) state.kickGrace -= 1;
+    else for (const p of players) collideBall(p);
     stepBall(dt);
 
-    // Goals: the ball must cross the line inside the mouth. (The bounce below
-    // clamps the ball at the line, so the crossing test has to sit at the line
-    // itself — a threshold past it could never be reached.)
-    if (ball.x < PITCH.x && ball.y > GOAL.top && ball.y < GOAL.bottom) {
+    // Goals: the ball counts when its edge touches the goal line inside the
+    // mouth while moving toward the goal. (The old test wanted the ball's
+    // centre past the line, but the bounce clamp below catches the centre at
+    // line-minus-radius first, and a step moves the ball ~14 px — so most
+    // shots were "saved" by the line itself and never counted. Requiring
+    // movement toward the goal stops a ball merely resting on the line from
+    // counting.)
+    function goalAnalysis(goalX) {
+      // Broadcast-style shot analysis for the replay: speed in km/h and
+      // distance in metres from where the shot was taken.
+      const info = state.lastShotInfo;
+      if (!info) return null;
+      return {
+        speedKmh: Math.round(info.power * 0.045 * 3.6),
+        distM: Math.round(Math.abs(goalX - info.x) * 0.0875),
+      };
+    }
+    if (ball.x <= PITCH.x + BALL.radius && ball.vx < 0 && ball.y > GOAL.top && ball.y < GOAL.bottom) {
       state.score.blue += 1;
       state.lastScorer = 'blue';
       state.goalMessage = `${state.opponent.full} mencetak gol!`;
+      state.lastShot = goalAnalysis(PITCH.x);
       state.phase = 'goal';
       state.goalTimer = GOAL_PAUSE;
       return events | EVENT_GOAL_BLUE;
     }
-    if (ball.x > PITCH.x + PITCH.width && ball.y > GOAL.top && ball.y < GOAL.bottom) {
+    if (ball.x >= PITCH.x + PITCH.width - BALL.radius && ball.vx > 0 && ball.y > GOAL.top && ball.y < GOAL.bottom) {
       state.score.red += 1;
       state.stats.goals += 1;
       state.lastScorer = 'red';
       state.goalMessage = 'Senja FC mencetak gol!';
+      state.lastShot = goalAnalysis(PITCH.x + PITCH.width);
       state.phase = 'goal';
       state.goalTimer = GOAL_PAUSE;
       return events | EVENT_GOAL_RED;
@@ -379,8 +470,17 @@ export function createWorld(random, options = {}) {
     if (ball.x < PITCH.x + BALL.radius) { ball.x = PITCH.x + BALL.radius; ball.vx = Math.abs(ball.vx) * 0.7; }
     if (ball.x > PITCH.x + PITCH.width - BALL.radius) { ball.x = PITCH.x + PITCH.width - BALL.radius; ball.vx = -Math.abs(ball.vx) * 0.7; }
 
-    // Control switches to the red outfield player nearest the ball.
-    state.controlled = nearestRed();
+    // Control switches to the red outfield player nearest the ball, but not
+    // more than four times a second — without the cooldown the ring flickers
+    // between two equally near players and the controls feel jumpy.
+    if (state.controlCooldown > 0) state.controlCooldown -= dt;
+    else {
+      const next = nearestRed();
+      if (next !== state.controlled) {
+        state.controlled = next;
+        state.controlCooldown = 0.25;
+      }
+    }
     return events;
   }
 
