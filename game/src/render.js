@@ -467,9 +467,9 @@ export function createRenderer(canvas) {
     // Halo: a soft pulsing gold ring around the ball, so it is easy to
     // spot at a glance in a screenshot — the old 9 px white dot vanished
     // behind players and at the pitch edges.
-    const halo = 0.22 + 0.1 * Math.sin(Date.now() / 260);
+    const halo = 0.38 + 0.12 * Math.sin(Date.now() / 260);
     context.strokeStyle = `rgba(242,201,76,${halo})`;
-    context.lineWidth = 2.5;
+    context.lineWidth = 3.5;
     context.beginPath();
     context.arc(b.x, b.y, BALL.radius + 6, 0, Math.PI * 2);
     context.stroke();
@@ -578,7 +578,7 @@ export function createRenderer(canvas) {
     const height = 150 + emblemRow + chipRow + lines.length * 36 + 70;
     const x = (FIELD.width - width) / 2;
     const y = (FIELD.height - height) / 2;
-    context.fillStyle = 'rgba(10, 26, 18, 0.88)';
+    context.fillStyle = 'rgba(10, 26, 18, 0.80)';
     context.fillRect(x, y, width, height);
     context.strokeStyle = PALETTE.gold;
     context.lineWidth = 3;
@@ -775,10 +775,9 @@ export function createRenderer(canvas) {
       const titleLines = [
         'Senja FC lawan 4 tim — 90 menit, gol terbanyak menang.',
         `Stadion: ${st.name}  •  Lawan: ${state.opponent.full}`,
-        'Gerak: WASD / panah  •  Tembak: tahan Space = keras',
-        'Mouse: tahan klik = charge, arahkan ke gawang, lepas = tembak',
+        'Gerak: WASD/panah  •  Tembak: tahan Space/klik = keras',
         'Umpan: X  •  Sprint: Shift  •  T: turnamen  •  L: penalti',
-        '1/2/3: ganti stadion  •  F: tendangan bebas (5 percobaan)',
+        'F: tendangan bebas (5x)  •  1/2/3: ganti stadion',
       ];
       if (state.tournament.enabled) {
         titleLines.push('BRACKET: Semifinal Senja vs Biru Malam  →  Final vs Kuning Petir');

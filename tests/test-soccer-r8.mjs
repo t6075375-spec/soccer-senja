@@ -38,9 +38,12 @@ check('no champion on loss', w2.state.champion === false);
 check('one result recorded on loss', w2.state.tournament.results.length === 1);
 
 // Replay snapshots stay capped over a long match (no unbounded growth).
+// Budget 150 s, not 95 s: the 90 s match clock pauses during each 4 s goal
+// celebration, so a 4-goal match needs ~6360 steps to end — the old 5700
+// budget only passed while matches happened to have at most one goal.
 const w3 = createWorld(createRandom(9));
 w3.state.autoRed = true;
-for (let i = 0; i < 60 * 95; i += 1) {
+for (let i = 0; i < 60 * 150; i += 1) {
   const ev = w3.step(1 / 60, { dx: 0, dy: 0, shoot: false });
   if (ev & 4) break;
 }

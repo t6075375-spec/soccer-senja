@@ -39,12 +39,12 @@ export function stageShot(name, world) {
     // keeper out of the ball's lane first, or he saves the staged shot and
     // the replay falls back to plain autopilot footage.
     const s = world.state;
-    s.lastShotInfo = { x: 1080, y: 360, power: 620 };
+    s.lastShotInfo = { x: 1080, y: 360, power: 820 };
     const bgk = s.players.find((p) => p.team === 'blue' && p.role === 'gk');
     bgk.y = 550;
     s.ball.x = 1080;
     s.ball.y = 360;
-    s.ball.vx = 620;
+    s.ball.vx = 820;
     s.ball.vy = 0;
     s.autoRed = true;
     for (let i = 0; i < Math.floor(3 / STEP); i += 1) {
@@ -57,7 +57,7 @@ export function stageShot(name, world) {
       s.score.red += 1;
       s.lastScorer = 'red';
       s.goalMessage = 'Senja FC mencetak gol!';
-      s.lastShot = { speedKmh: 100, distM: 14 };
+      s.lastShot = { speedKmh: 133, distM: 14 };
       s.phase = 'goal';
       s.goalTimer = GOAL_PAUSE;
     }

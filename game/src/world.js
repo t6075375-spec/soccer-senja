@@ -55,6 +55,8 @@ export function createWorld(random, options = {}) {
     lastShotInfo: null, // { x, y, power } recorded when a shot is taken
     celebrate: null, // {x, y} where the scoring team huddles after a goal
     kickoff: { team: 'red', timer: 0 },
+    lastControl: 'red', // team that last had the ball under control — possession accrues to them
+    stuckMark: null, // {x, y, t} — anti-stall watch on the ball's position
     finalBoost: false,
     controlCooldown: 0,
     shotCharge: 0, // 0..1 while the human holds Space to charge a shot
@@ -75,7 +77,7 @@ export function createWorld(random, options = {}) {
    * genuinely feels harder than the semifinal. */
   function applyOpponent() {
     state.opponent = OPPONENTS[state.opponentIndex];
-    const boost = state.finalBoost ? 1.03 : 1;
+    const boost = state.finalBoost ? 1.05 : 1;
     for (const p of players) {
       if (p.team !== 'blue') continue;
       p.speed = ROLE_SPEED[p.role] * state.opponent.skill * boost;
@@ -108,6 +110,9 @@ export function createWorld(random, options = {}) {
     // The team that conceded kicks off: its forward starts beside the ball.
     const fw = players.find((p) => p.team === kickoffTeam && p.role === 'fw');
     if (fw) { fw.x = 600; fw.y = 360; }
+    // The kicking-off team has the ball until someone else plays it.
+    state.lastControl = kickoffTeam;
+    state.stuckMark = null;
     state.controlled = players.indexOf(players.find((p) => p.team === 'red' && p.role === 'fw'));
     // A tidy kick-off: the next kick-off is announced for a moment.
     state.kickoff = { team: kickoffTeam, timer: 1.4 };
@@ -248,6 +253,7 @@ export function createWorld(random, options = {}) {
     ball.vx = (dx / d) * power;
     ball.vy = (dy / d) * power;
     // A longer recovery after a shot (was 0.9 s): the old value let the AI
+    // A longer recovery after a shot (was 0.9 s): the old value let the AI
     // shoot at every opportunity, so autopilot matches ended with absurd
     // stat lines like "Tembakan 44" — a shot every two seconds is not
     // football, and the end screen read as a stat-padding bug.
@@ -344,17 +350,58 @@ export function createWorld(random, options = {}) {
     ball.x += ball.vx * dt;
     ball.y += ball.vy * dt;
     // A ball pinned in a corner (against a side wall and a top/bottom wall, outside
-    // the goal mouth) gets a gentle nudge back toward the middle, so play can
-    // never stall with everyone crowded into one corner.
+    // the goal mouth) gets kicked straight back toward the middle, so play can
+    // never stall with everyone crowded into one corner. The old gentle
+    // nudge (+9/step) could never beat the collideBall push (~300) that pins
+    // the ball there: one match sat at (49,105) for 70 s with two players
+    // frozen around it. Setting the velocity outright breaks the equilibrium
+    // — the ball outruns the defender (380 vs ~285) and play resumes.
     const nearSide = ball.x < PITCH.x + 40 || ball.x > PITCH.x + PITCH.width - 40;
     const nearEnd = ball.y < PITCH.y + 40 || ball.y > PITCH.y + PITCH.height - 40;
     if (nearSide && nearEnd && (ball.y < GOAL.top || ball.y > GOAL.bottom)) {
-      ball.vx += (ball.x < 640 ? 1 : -1) * 9;
-      ball.vy += (ball.y < 360 ? 1 : -1) * 9;
+      ball.vx = (ball.x < 640 ? 1 : -1) * 380;
+      ball.vy = (ball.y < 360 ? 1 : -1) * 180;
+    }
+    // The same wall-hug happens along the top and bottom edges: the ball
+    // rolls along the wall for 15+ s with the whole pack glued to it, the
+    // players below pushing it back up as fast as the wall bounce pushes it
+    // down. Steer it back toward the middle whenever it hugs an edge.
+    else if (nearEnd) {
+      ball.vy = (ball.y < 360 ? 1 : -1) * 180;
     }
     // Top and bottom walls always bounce.
     if (ball.y < PITCH.y + BALL.radius) { ball.y = PITCH.y + BALL.radius; ball.vy = Math.abs(ball.vy) * 0.7; }
     if (ball.y > PITCH.y + PITCH.height - BALL.radius) { ball.y = PITCH.y + PITCH.height - BALL.radius; ball.vy = -Math.abs(ball.vy) * 0.7; }
+  }
+
+  /** Players are bodies, not tokens: push apart any two that drifted
+   * closer than a shoulder's width, so two shirts never render as one
+   * (the goal screenshot once showed two red players exactly stacked).
+   * Runs in open play AND during the celebration, where the huddle ring
+   * and the conceding team walking home cross each other's paths. */
+  function separatePlayers() {
+    for (let i = 0; i < players.length; i += 1) {
+      for (let j = i + 1; j < players.length; j += 1) {
+        const a = players[i];
+        const b = players[j];
+        let dx = b.x - a.x;
+        let dy = b.y - a.y;
+        let d = Math.sqrt(dx * dx + dy * dy);
+        const min = 30;
+        if (d < min) {
+          // Exactly on top of each other: split along a fixed direction
+          // instead of dividing by zero and doing nothing.
+          if (d < 0.01) { dx = 1; dy = (i - j) * 0.5; d = Math.sqrt(dx * dx + dy * dy); }
+          const push = (min - d) / 2;
+          const nx = dx / d;
+          const ny = dy / d;
+          a.x = clamp(a.x - nx * push, PITCH.x + PLAYER.radius, PITCH.x + PITCH.width - PLAYER.radius);
+          a.y = clamp(a.y - ny * push, PITCH.y + PLAYER.radius, PITCH.y + PITCH.height - PLAYER.radius);
+          b.x = clamp(b.x + nx * push, PITCH.x + PLAYER.radius, PITCH.x + PITCH.width - PLAYER.radius);
+          b.y = clamp(b.y + ny * push, PITCH.y + PLAYER.radius, PITCH.y + PITCH.height - PLAYER.radius);
+        }
+      }
+    }
   }
 
   /** One fixed step. `input` is {dx, dy, shoot} for the controlled red player. */
@@ -368,15 +415,22 @@ export function createWorld(random, options = {}) {
       // own half — a goal used to freeze every player like statues.
       const cx = state.celebrate ? state.celebrate.x : 640;
       const cy = state.celebrate ? state.celebrate.y : 360;
+      // Each celebrating player gets its own spot on a ring around the
+      // scorer — the old code sent all four to the exact same point, so
+      // they stacked into one token (two red shirts perfectly overlapping
+      // in the goal screenshot) instead of a huddle.
       for (const p of players) {
-        if (p.team === state.lastScorer && p.role !== 'gk') moveToward(p, cx, cy, 210, dt);
-        else if (p.team !== state.lastScorer && p.role !== 'gk') moveToward(p, p.homeX, p.homeY, p.speed * 0.5, dt);
+        if (p.team === state.lastScorer && p.role !== 'gk') {
+          const ang = players.indexOf(p) * 1.7;
+          moveToward(p, cx + Math.cos(ang) * 38, cy + Math.sin(ang) * 38, 210, dt);
+        } else if (p.team !== state.lastScorer && p.role !== 'gk') moveToward(p, p.homeX, p.homeY, p.speed * 0.5, dt);
       }
       state.goalTimer -= dt;
       if (state.goalTimer <= 0) {
         state.phase = 'play';
         resetPositions(state.lastScorer === 'red' ? 'blue' : 'red');
       }
+      separatePlayers();
       return events;
     }
     if (state.phase === 'end') return events;
@@ -388,18 +442,23 @@ export function createWorld(random, options = {}) {
       return EVENT_END;
     }
     if (state.kickoff.timer > 0) state.kickoff.timer -= dt;
-    // Possession: the team whose nearest player is closest to the ball owns it.
-    {
-      let redD = Infinity;
-      let blueD = Infinity;
-      for (const p of players) {
-        const d = dist(p.x, p.y, ball.x, ball.y);
-        if (p.team === 'red' && d < redD) redD = d;
-        if (p.team === 'blue' && d < blueD) blueD = d;
-      }
-      if (redD <= blueD) state.stats.possessionRed += dt;
-      else state.stats.possessionBlue += dt;
+    // Possession: the team in control of the ball owns it — the nearest
+    // player within dribbling range. A loose, flying ball does not change
+    // possession by itself. (The old nearest-player rule credited the
+    // chasing team nearly every step, and a raw last-touch rule flipped to
+    // whoever touched a flying ball last, so end screens showed absurd
+    // lines like "Senja 90% — 10% PETIR" in a 2-1 final, either way
+    // round.) When nobody is in range, the time keeps accruing to the
+    // last team that had it.
+    let controlling = null;
+    let bestD = 45;
+    for (const p of players) {
+      const d = dist(p.x, p.y, ball.x, ball.y);
+      if (d < bestD) { bestD = d; controlling = p.team; }
     }
+    if (controlling) state.lastControl = controlling;
+    if (state.lastControl === 'red') state.stats.possessionRed += dt;
+    else state.stats.possessionBlue += dt;
     // Replay recorder: a snapshot every 0.1 s, keeping the last ~4 s, so the
     // goal celebration can replay the goal in slow motion.
     state.replayTimer += dt;
@@ -469,11 +528,32 @@ export function createWorld(random, options = {}) {
       events |= aiAct(p, dt);
     }
 
+    separatePlayers();
+
     // Ball meets players, then moves. A shot gets two steps of collision
     // grace (set in shoot()), so the kick leaves the foot at full power.
     if (state.kickGrace > 0) state.kickGrace -= 1;
     else for (const p of players) collideBall(p);
     stepBall(dt);
+
+    // Anti-stall: if the ball has barely moved in 2 s, it is pinned —
+    // a player standing on it against a wall holds it there forever,
+    // because collideBall repositions the ball back onto the player every
+    // step and no velocity nudge can beat that. Teleport it 60 px toward
+    // the middle and kick it there. Fires only on a genuine stall (normal
+    // play moves the ball constantly), and never during a goal celebration.
+    if (!state.stuckMark) state.stuckMark = { x: ball.x, y: ball.y, t: 0 };
+    state.stuckMark.t += dt;
+    if (state.stuckMark.t >= 2) {
+      const moved = dist(ball.x, ball.y, state.stuckMark.x, state.stuckMark.y);
+      if (moved < 30) {
+        ball.x = clamp(ball.x + (ball.x < 640 ? 60 : -60), PITCH.x + BALL.radius, PITCH.x + PITCH.width - BALL.radius);
+        ball.y = clamp(ball.y + (ball.y < 360 ? 60 : -60), PITCH.y + BALL.radius, PITCH.y + PITCH.height - BALL.radius);
+        ball.vx = (ball.x < 640 ? 1 : -1) * 380;
+        ball.vy = (ball.y < 360 ? 1 : -1) * 180;
+      }
+      state.stuckMark = { x: ball.x, y: ball.y, t: 0 };
+    }
 
     // Goals: the ball counts when its edge touches the goal line inside the
     // mouth while moving toward the goal. (The old test wanted the ball's

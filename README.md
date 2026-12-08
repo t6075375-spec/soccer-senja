@@ -22,6 +22,9 @@ Node suites live in `tests/` (they are not part of the submitted game — `main.
 node tests/test-soccer-r2.mjs   # rules, possession, tournament boost, full matches
 node tests/test-soccer-r2b.mjs  # penalty shootouts, replay, charged shots, controls
 node tests/test-soccer-r7.mjs   # goal-celebration huddle, free-kick mode
+node tests/test-soccer-r8.mjs   # champions screen, tournament path, no unbounded growth
+node tests/test-soccer-r9.mjs   # player separation, huddle spacing, semifinal vs final difficulty
+node tests/test-soccer-final.mjs  # the ball never stalls, possession stays plausible
 ```
 
 ---
