@@ -2,7 +2,8 @@
 // forward from a fresh world with both teams on autopilot, so the frame is what a real
 // match looks like and the same seed always gives the same frame.
 
-import { EVENT_GOAL_BLUE, EVENT_GOAL_RED, STEP } from './world.js';
+import { STEP } from './config.js';
+import { EVENT_GOAL_BLUE, EVENT_GOAL_RED } from './world.js';
 import { SCREEN_OVER, SCREEN_PLAY, SCREEN_TITLE } from './render.js';
 
 const PLAY_SECONDS = 40;

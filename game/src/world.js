@@ -208,8 +208,9 @@ export function createWorld(random) {
   function step(dt, input) {
     let events = 0;
     if (state.phase === 'goal') {
+      // Celebration: the ball stays where it crossed the line instead of
+      // flying on past the goal, so the goal frame always shows it in the net.
       state.goalTimer -= dt;
-      stepBall(dt);
       if (state.goalTimer <= 0) {
         state.phase = 'play';
         resetPositions(state.lastScorer === 'red' ? 'blue' : 'red');
