@@ -126,12 +126,12 @@ export function createRenderer(canvas) {
         const wavePos = wavePhase >= 0 ? wavePhase * 34 : -1;
         const inWave = wavePos >= 0 && Math.abs(row - wavePos) < 3;
         // On a goal the stands do a wave: a big jump that travels down the rows.
-        const wave = cheering ? -Math.abs(Math.sin(now * 6 - row * 0.55)) * 8
+        const wave = cheering ? -Math.abs(Math.sin(now * 6 - row * 0.55)) * 14
           : inWave ? -6 : Math.sin(now * 1.6 + row * 0.5 + col) * 0.7;
         context.fillStyle = leftBlock[(row * 2 + col) % leftBlock.length];
-        context.beginPath(); context.arc(11 + col * 18, y + wave, 3.5, 0, Math.PI * 2); context.fill();
+        context.beginPath(); context.arc(11 + col * 18, y + wave, cheering ? 4.5 : 3.5, 0, Math.PI * 2); context.fill();
         context.fillStyle = rightBlock[(row * 2 + col + 3) % rightBlock.length];
-        context.beginPath(); context.arc(FIELD.width - 29 + col * 18, y + wave, 3.5, 0, Math.PI * 2); context.fill();
+        context.beginPath(); context.arc(FIELD.width - 29 + col * 18, y + wave, cheering ? 4.5 : 3.5, 0, Math.PI * 2); context.fill();
       }
     }
     for (let col = 0; col < 52; col += 1) {
@@ -139,11 +139,11 @@ export function createRenderer(canvas) {
         const x = 60 + col * 22;
         const wavePos = wavePhase >= 0 ? wavePhase * 52 : -1;
         const inWave = wavePos >= 0 && Math.abs(col - wavePos) < 4;
-        const wave = cheering ? -Math.abs(Math.sin(now * 6 - col * 0.35)) * 8
+        const wave = cheering ? -Math.abs(Math.sin(now * 6 - col * 0.35)) * 14
           : inWave ? -6 : Math.sin(now * 1.6 + col * 0.4) * 0.7;
         // Bottom stand: home colours on the left half, visitors on the right.
         context.fillStyle = col < 26 ? leftBlock[(col + row * 5) % leftBlock.length] : rightBlock[(col + row * 5) % rightBlock.length];
-        context.beginPath(); context.arc(x, 692 + row * 15 + wave, 3.5, 0, Math.PI * 2); context.fill();
+        context.beginPath(); context.arc(x, 692 + row * 15 + wave, cheering ? 4.5 : 3.5, 0, Math.PI * 2); context.fill();
       }
     }
     // Advertising boards along both side stands, original sponsors only
@@ -335,13 +335,17 @@ export function createRenderer(canvas) {
       }
       // Run cycle: when a player is moving, his feet alternate and his
       // shirt bobs a couple of pixels, so he reads as running instead of
-      // sliding like a token. Standing players stay still.
+      // sliding like a token. Standing players stay still — except the
+      // scoring team during a goal celebration, who jump and bounce around
+      // the scorer while the huddle forms.
       const runSpeed = Math.sqrt(p.vx * p.vx + p.vy * p.vy);
       const runF = Math.min(1, runSpeed / 300);
       const runPhase = (Date.now() / 1000) * 11 + i * 1.7;
-      const bob = Math.abs(Math.sin(runPhase)) * 2 * runF;
-      const footA = Math.sin(runPhase) * 4 * runF;
-      const footB = Math.sin(runPhase + Math.PI) * 4 * runF;
+      const celebrating = state.phase === 'goal' && p.team === state.lastScorer && p.role !== 'gk';
+      const celebPhase = (Date.now() / 1000) * 9 + i * 1.3;
+      const bob = celebrating ? Math.abs(Math.sin(celebPhase)) * 5 : Math.abs(Math.sin(runPhase)) * 2 * runF;
+      const footA = celebrating ? Math.sin(celebPhase) * 5 : Math.sin(runPhase) * 4 * runF;
+      const footB = celebrating ? Math.sin(celebPhase + Math.PI) * 5 : Math.sin(runPhase + Math.PI) * 4 * runF;
       context.fillStyle = 'rgba(0,0,0,0.45)';
       context.beginPath(); context.ellipse(p.x - 5, p.y + 13 + footA, 3.5, 2, 0, 0, Math.PI * 2); context.fill();
       context.beginPath(); context.ellipse(p.x + 5, p.y + 13 + footB, 3.5, 2, 0, 0, Math.PI * 2); context.fill();
@@ -671,7 +675,7 @@ export function createRenderer(canvas) {
     // Goal flash: a pulsing gold glow over the whole pitch while the
     // celebration runs, like the floodlights flaring after a goal.
     if (state.phase === 'goal' && screen === SCREEN_PLAY) {
-      const pulse = 0.10 + 0.06 * Math.sin(Date.now() / 160);
+      const pulse = 0.14 + 0.08 * Math.sin(Date.now() / 160);
       const flash = context.createRadialGradient(FIELD.width / 2, 360, 60, FIELD.width / 2, 360, 760);
       flash.addColorStop(0, `rgba(242,201,76,${pulse})`);
       flash.addColorStop(1, 'rgba(242,201,76,0)');

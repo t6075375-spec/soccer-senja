@@ -53,6 +53,7 @@ export function createWorld(random, options = {}) {
     kickGrace: 0, // steps left in which the ball ignores player collisions
     lastShot: null, // { speedKmh, distM } of the goal just scored, for the replay
     lastShotInfo: null, // { x, y, power } recorded when a shot is taken
+    celebrate: null, // {x, y} where the scoring team huddles after a goal
     kickoff: { team: 'red', timer: 0 },
     finalBoost: false,
     controlCooldown: 0,
@@ -125,6 +126,7 @@ export function createWorld(random, options = {}) {
     state.lastKick = { player: -1, at: -1 };
     state.lastShot = null;
     state.lastShotInfo = null;
+    state.celebrate = null;
     state.replay = [];
     state.replayTimer = 0;
     // NOTE: finalBoost is NOT cleared here — resetMatch() runs right after a
@@ -361,6 +363,15 @@ export function createWorld(random, options = {}) {
     if (state.phase === 'goal') {
       // Celebration: the ball stays where it crossed the line instead of
       // flying on past the goal, so the goal frame always shows it in the net.
+      // The scoring team runs to the scorer for a huddle (the renderer makes
+      // them bounce while they do), the conceding team walks back toward its
+      // own half — a goal used to freeze every player like statues.
+      const cx = state.celebrate ? state.celebrate.x : 640;
+      const cy = state.celebrate ? state.celebrate.y : 360;
+      for (const p of players) {
+        if (p.team === state.lastScorer && p.role !== 'gk') moveToward(p, cx, cy, 210, dt);
+        else if (p.team !== state.lastScorer && p.role !== 'gk') moveToward(p, p.homeX, p.homeY, p.speed * 0.5, dt);
+      }
       state.goalTimer -= dt;
       if (state.goalTimer <= 0) {
         state.phase = 'play';
@@ -486,6 +497,11 @@ export function createWorld(random, options = {}) {
       state.lastScorer = 'blue';
       state.goalMessage = `${state.opponent.full} mencetak gol!`;
       state.lastShot = goalAnalysis(PITCH.x);
+      // Huddle point: the scorer's spot, clamped inside the pitch.
+      const scorer = players[state.lastKick.player];
+      state.celebrate = scorer
+        ? { x: clamp(scorer.x, PITCH.x + 60, PITCH.x + PITCH.width - 60), y: clamp(scorer.y, PITCH.y + 60, PITCH.y + PITCH.height - 60) }
+        : { x: 640, y: 360 };
       state.phase = 'goal';
       state.goalTimer = GOAL_PAUSE;
       return events | EVENT_GOAL_BLUE;
@@ -496,6 +512,10 @@ export function createWorld(random, options = {}) {
       state.lastScorer = 'red';
       state.goalMessage = 'Senja FC mencetak gol!';
       state.lastShot = goalAnalysis(PITCH.x + PITCH.width);
+      const scorer = players[state.lastKick.player];
+      state.celebrate = scorer
+        ? { x: clamp(scorer.x, PITCH.x + 60, PITCH.x + PITCH.width - 60), y: clamp(scorer.y, PITCH.y + 60, PITCH.y + PITCH.height - 60) }
+        : { x: 640, y: 360 };
       state.phase = 'goal';
       state.goalTimer = GOAL_PAUSE;
       return events | EVENT_GOAL_RED;
