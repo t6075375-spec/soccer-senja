@@ -74,7 +74,7 @@ export function createWorld(random, options = {}) {
    * genuinely feels harder than the semifinal. */
   function applyOpponent() {
     state.opponent = OPPONENTS[state.opponentIndex];
-    const boost = state.finalBoost ? 1.08 : 1;
+    const boost = state.finalBoost ? 1.03 : 1;
     for (const p of players) {
       if (p.team !== 'blue') continue;
       p.speed = ROLE_SPEED[p.role] * state.opponent.skill * boost;

@@ -418,6 +418,15 @@ export function createRenderer(canvas) {
     context.beginPath();
     context.ellipse(b.x + 2, b.y + 4, BALL.radius, BALL.radius * 0.5, 0, 0, Math.PI * 2);
     context.fill();
+    // Halo: a soft pulsing gold ring around the ball, so it is easy to
+    // spot at a glance in a screenshot — the old 9 px white dot vanished
+    // behind players and at the pitch edges.
+    const halo = 0.22 + 0.1 * Math.sin(Date.now() / 260);
+    context.strokeStyle = `rgba(242,201,76,${halo})`;
+    context.lineWidth = 2.5;
+    context.beginPath();
+    context.arc(b.x, b.y, BALL.radius + 6, 0, Math.PI * 2);
+    context.stroke();
     context.fillStyle = PALETTE.ball;
     context.beginPath();
     context.arc(b.x, b.y, BALL.radius, 0, Math.PI * 2);
@@ -465,7 +474,7 @@ export function createRenderer(canvas) {
     plain('SEPAK BOLA SENJA', 100, 34, 22, PALETTE.gold, 'left', 'middle');
     const mode = state.tournament.enabled
       ? (state.tournament.round === 'final' ? 'Turnamen — FINAL' : state.tournament.round === 'done' ? 'Turnamen' : 'Turnamen — SEMIFINAL')
-      : `${stadiumOf(state).name} • vs ${opp.full}`;
+      : `${stadiumOf(state).name} • ${opp.full}`;
     plain(mode, 100, 62, 17, PALETTE.muted, 'left', 'middle');
     // Possession bar under the strip: red on the left, the visitors on the right.
     const pr = state.stats.possessionRed;
@@ -704,9 +713,11 @@ export function createRenderer(canvas) {
     // Bottom help pill while playing — narrow, so the crowd still shows at the sides,
     // and near-opaque, so the crowd dots behind it cannot bleed through the text.
     if (screen === SCREEN_PLAY) {
+      // The pill is wider than its text now: the old 480 px pill was
+      // narrower than the ~650 px line, so the words spilled onto the crowd.
       context.fillStyle = 'rgba(0,0,0,0.88)';
-      context.fillRect(400, FIELD.height - 30, 480, 24);
-      plain('WASD: gerak   •   Space / klik tahan: tembak   •   X: umpan   •   Shift: sprint   •   P: jeda', FIELD.width / 2, FIELD.height - 13, 15, 'rgba(255,255,255,0.9)', 'center', 'middle');
+      context.fillRect(230, FIELD.height - 30, 820, 24);
+      plain('WASD gerak  •  Space / klik tahan: tembak  •  X umpan  •  Shift sprint  •  P jeda', FIELD.width / 2, FIELD.height - 13, 15, 'rgba(255,255,255,0.9)', 'center', 'middle');
     }
   }
 

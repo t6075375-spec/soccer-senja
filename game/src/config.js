@@ -31,9 +31,9 @@ export const TEAMS = {
 /** Four opponents, each harder than the last: name, shirt colour, AI skill. */
 export const OPPONENTS = [
   { name: 'BIRU', full: 'Biru Malam', color: '#3b82f6', dark: '#1d4fa8', skill: 1.0 },
-  { name: 'RIMBA', full: 'Hijau Rimba', color: '#22a06b', dark: '#14663f', skill: 1.06 },
-  { name: 'PETIR', full: 'Kuning Petir', color: '#f2b705', dark: '#9a7400', skill: 1.12 },
-  { name: 'BADAI', full: 'Ungu Badai', color: '#8b5cf6', dark: '#5b21b6', skill: 1.18 },
+  { name: 'RIMBA', full: 'Hijau Rimba', color: '#22a06b', dark: '#14663f', skill: 1.03 },
+  { name: 'PETIR', full: 'Kuning Petir', color: '#f2b705', dark: '#9a7400', skill: 1.06 },
+  { name: 'BADAI', full: 'Ungu Badai', color: '#8b5cf6', dark: '#5b21b6', skill: 1.10 },
 ];
 
 /** Three stadiums: dusk, night under floodlights, and rain. */
